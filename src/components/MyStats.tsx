@@ -1,11 +1,14 @@
 import { METRICS } from '../../shared/score.ts'
-import type { DealerView } from '../../shared/types.ts'
+import type { DealerView, MetricKey } from '../../shared/types.ts'
 import { Chip } from './Chip.tsx'
 import { Feed } from './Feed.tsx'
 import { MistakeLog, StatLayout } from './Layout.tsx'
 import { Wheel } from './Wheel.tsx'
 
 const round1 = (n: number) => Math.round(n * 10) / 10
+
+const tip = (key: MetricKey) =>
+  key === 'mistakes' ? 'Fewer mistakes' : `Raising your ${METRICS[key].label.replace(/^[TRE]/, (c) => c.toLowerCase())}`
 
 export function MyStats({ view, now }: { view: DealerView; now: number }) {
   const { me, board } = view
@@ -25,7 +28,7 @@ export function MyStats({ view, now }: { view: DealerView; now: number }) {
             {above
               ? `${round1(above.score - me.score)} points behind ${above.name} in place ${above.rank}.`
               : below ? `You lead by ${round1(me.score - below.score)} points.` : 'You are in the lead.'}
-            {room && gain > 0 && ` Your biggest gain is in ${METRICS[room.key].label.replace(/^[A-Z](?!accarat|lackjack)/, (c) => c.toLowerCase())}, worth up to ${gain} more points.`}
+            {room && gain > 0 && ` ${tip(room.key)} could add up to ${gain} points.`}
           </p>
           <p className="level">
             <Chip level={me.level} size={52} />
