@@ -1,5 +1,4 @@
-import '@fontsource-variable/bodoni-moda/opsz.css'
-import '@fontsource-variable/instrument-sans/wght.css'
+import '@fontsource-variable/anek-latin/wdth.css'
 import './styles.css'
 import { MotionConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'

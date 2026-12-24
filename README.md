@@ -2,7 +2,7 @@
 
 A live performance portal for live casino game presenters. Every dealer signs in to their own dashboard. Team managers see their team and every dealer. Operations managers run everything. The numbers come straight from each dealer's Google Sheet, checked every minute.
 
-This is an independent project. It uses no company branding and ships with a demo of made-up people only.
+This is an independent project. It uses no company branding and ships with a demo of made-up people only. The interface follows the same design language as the Smart Up portal: a solid brand sidebar, a quiet workspace, search with Ctrl K, an updates bell and light and dark modes.
 
 ## What each person sees
 

@@ -26,7 +26,7 @@ export function useTheme() {
     const apply = () => {
       const mode = resolve(pref)
       document.documentElement.dataset.mode = mode
-      document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'dark' ? '#08100d' : '#0f2a22')
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'dark' ? '#081413' : '#0d2827')
     }
     apply()
     const media = matchMedia('(prefers-color-scheme: dark)')

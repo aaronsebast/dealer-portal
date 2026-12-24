@@ -19,40 +19,89 @@ export function ScoreHero({ profile, month, months, boards, label }: { profile: 
   const r = profile.results.find((x) => x.month === month)
   const prevKey = previousMonth(months, month)
   const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
-  const me = rowFor(boards[month], profile.person.id)
+  const board = boards[month]
+  const me = rowFor(board, profile.person.id)
   const before = prevKey ? rowFor(boards[prevKey], profile.person.id) : null
-  const ranked = boards[month]?.ranked ?? 0
+  const ranked = board?.ranked ?? 0
   const moved = me && before ? before.rank - me.rank : null
+  const cut = board?.rows.find((x) => x.rank <= 10 && board.rows.filter((y) => y.rank <= 10).at(-1)?.id === x.id)?.result.finalScore ?? null
+  const ahead = me ? [...(board?.rows ?? [])].reverse().find((x) => x.rank < me.rank) ?? null : null
+  const recent = [...months].sort().filter((m) => m <= month).slice(-6)
+  const values = recent.map((m) => profile.results.find((x) => x.month === m)?.finalScore ?? null)
+  const top = Math.max(1, ...values.map((v) => v ?? 0))
   return (
-    <section className="hero" aria-label="Final score">
-      <div className="hero-main">
-        <p className="hero-label">{label ?? 'Final score'} for {monthName(month)}</p>
+    <section className="hero" aria-label="Final score and rank">
+      <svg className="hero-art" viewBox="0 0 200 200" aria-hidden="true">
+        {[96, 78, 60, 34].map((r) => (
+          <circle key={r} cx="100" cy="100" r={r} />
+        ))}
+        {Array.from({ length: 37 }, (_, i) => (
+          <line key={i} x1="100" y1="22" x2="100" y2="40" transform={`rotate(${(i * 360) / 37} 100 100)`} />
+        ))}
+      </svg>
+      <div className="hero-block">
+        <p className="hero-label">{label ?? 'Final score'}, {monthName(month)}</p>
         <p className="hero-score">{r?.finalScore != null ? <Num value={r.finalScore} format={fmt2} /> : <span className="hero-none">Not scored yet</span>}</p>
-        <div className="hero-foot">
-          {prevKey && <Delta value={r?.finalScore != null && prev?.finalScore != null ? r.finalScore - prev.finalScore : null} />}
-          {prevKey && <span>since {monthName(prevKey, true)}</span>}
-        </div>
+        <dl className="hero-compare">
+          <div>
+            <dt>Top 10 average</dt>
+            <dd>{board?.topAverage.finalScore != null ? fmt2(board.topAverage.finalScore) : '–'}</dd>
+          </div>
+          <div>
+            <dt>Studio average</dt>
+            <dd>{board?.companyAverage.finalScore != null ? fmt2(board.companyAverage.finalScore) : '–'}</dd>
+          </div>
+        </dl>
+        {prevKey && (
+          <p className="hero-foot">
+            <Delta value={r?.finalScore != null && prev?.finalScore != null ? r.finalScore - prev.finalScore : null} /> since {monthName(prevKey, true)}
+          </p>
+        )}
       </div>
-      <div className="seal" aria-label={me ? `Rank ${me.rank} of ${ranked}` : 'Not ranked'}>
-        <svg viewBox="0 0 120 120" aria-hidden="true">
-          <circle cx="60" cy="60" r="56" />
-          <circle cx="60" cy="60" r="49" className="thin" />
-          {Array.from({ length: 36 }, (_, i) => (
-            <line key={i} x1="60" y1="7" x2="60" y2={i % 3 === 0 ? 12 : 10} transform={`rotate(${i * 10} 60 60)`} />
-          ))}
-        </svg>
-        <div>
-          <small>Rank</small>
+      <div className="hero-block">
+        <p className="hero-label">Rank in the studio</p>
+        <p className="hero-rank">
           <b>{me ? me.rank : '–'}</b>
-          <small>of {ranked}</small>
-        </div>
-      </div>
-      {moved !== null && moved !== 0 && (
-        <p className={`hero-move ${moved > 0 ? 'up' : 'down'}`}>
-          <Icon name={moved > 0 ? 'up' : 'down'} size={14} />
-          {Math.abs(moved)} {Math.abs(moved) === 1 ? 'place' : 'places'} since {monthName(prevKey!, true)}
+          <span>of {ranked}</span>
         </p>
-      )}
+        {me && ranked > 1 && (
+          <div className="rank-track" role="img" aria-label={`Rank ${me.rank} of ${ranked}. The top 10 are shaded.`}>
+            <span className="rank-top" style={{ width: `${(Math.min(10, ranked) / ranked) * 100}%` }} />
+            <motion.span className="rank-me" initial={false} animate={{ left: `${((me.rank - 1) / (ranked - 1)) * 100}%` }} transition={{ type: 'spring', stiffness: 140, damping: 20 }} />
+          </div>
+        )}
+        {ahead && me && (
+          <p className="hero-next">
+            Next up: <b>{ahead.name}</b>, rank {ahead.rank}, {fmt2(ahead.result.finalScore!)}
+          </p>
+        )}
+        <p className="hero-foot">
+          {moved ? (
+            <span className={moved > 0 ? 'up' : 'down'}>
+              <Icon name={moved > 0 ? 'up' : 'down'} size={13} />
+              {Math.abs(moved)} {Math.abs(moved) === 1 ? 'place' : 'places'} since {monthName(prevKey!, true)}
+            </span>
+          ) : me && me.rank <= 10 ? (
+            'Inside the top 10'
+          ) : cut !== null && r?.finalScore != null ? (
+            `Top 10 starts at ${fmt2(cut)}`
+          ) : null}
+        </p>
+      </div>
+      <div className="hero-block hero-months" aria-label="Final score, last months">
+        <p className="hero-label">Last {recent.length} months</p>
+        <ol>
+          {recent.map((m, i) => (
+            <li key={m} className={m === month ? 'now' : ''}>
+              <span className="col">
+                <motion.i initial={{ scaleY: 0 }} animate={{ scaleY: values[i] ? values[i]! / top : 0 }} transition={{ duration: 0.7, delay: i * 0.05 }} />
+              </span>
+              <small>{monthName(m, true)}</small>
+              <span className="sr-only">{values[i] === null ? 'no score' : fmt2(values[i]!)}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
     </section>
   )
 }
