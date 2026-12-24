@@ -1,0 +1,6 @@
+node_modules
+dist
+dist-preview
+.git
+.env
+portal-data.json*
