@@ -216,6 +216,8 @@ export function createApp(config: Config) {
     setCookie(res, me.id).json({ ok: true })
   })
 
+  app.get('/api/session', (req, res) => void (who(req) ? res.json({ ok: true }) : res.status(401).json({ error: 'Sign in first.' })))
+
   app.get('/api/stream', (req, res) => {
     const me = who(req)
     if (!me) return void res.status(401).json({ error: 'Sign in first.' })

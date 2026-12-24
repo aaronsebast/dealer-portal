@@ -1,93 +1,96 @@
-# Dealer portal
+# Dealer Portal
 
-A live stats website for live casino dealers. Pit bosses keep using their Google Sheet. Each edit shows up on the website within a few seconds.
+A live performance portal for live casino game presenters. Every dealer signs in to their own dashboard. Team managers see their team and every dealer. Operations managers run everything. The numbers come straight from each dealer's Google Sheet, checked every minute.
 
-**Dealers** see their final score, rank, level, bonus, table hours, blackjack and baccarat POD, roulette wheel accuracy, evaluation, and their own mistakes.
-**Pit bosses** see every dealer in one table, plus a list of cells in the sheet that need fixing.
-**Everyone** sees the ranking: name, level, score and place. Nobody sees another dealer's mistakes or stats except pit bosses.
+This is an independent project. It uses no company branding and ships with a demo of made-up people only.
 
-This is an independent project with sample data. It is not an official product of any casino or studio.
+## What each person sees
 
-## Try it
+**Dealers**
+- Final score and rank for the month, with the change since last month
+- Blackjack POD, baccarat POD and wheel accuracy against their targets, evaluation, table hours, mistakes
+- Their monthly evaluations: every section, every item, remarks and the team manager's comment
+- Lucky points: 24 clear one mistake (adjustable), with the full history
+- Top 10 ranking. Tapping a name shows that dealer's stats next to theirs and what it takes to catch up
+- Plain-language pointers on where their points are, notices, and live updates
+
+**Team managers**: everything above for every dealer, plus a team overview against the studio, a sortable member table, a needs-attention list, and notices to their own team.
+
+**Operations managers**: everything, plus people and teams (add, import a list, reset passwords, turn accounts off), lucky points, rules and targets, sheet sync health, and an activity log. Every change shows up for everyone at once.
+
+Other dealers' evaluations, comments and lucky points never leave the server for a dealer's browser. The server builds each person's view and sends only that.
+
+## Try the demo
 
 Needs Node 22.18 or newer.
 
 ```sh
 npm install
 npm run build
-DEMO=1 npm start      # http://localhost:3000, with made-up dealers
+DEMO=1 npm start          # http://localhost:3000
 ```
 
-`npm run dev` runs the same demo with live reload on http://localhost:5173.
+Demo sign-ins (password `demo1234`): dealer `GP-112`, team manager `TM-02`, operations manager `OM-01`. The demo changes every few seconds and resets every hour.
 
-## How the final score works
+`npm run build:preview` makes one self-contained HTML file of the demo that runs with no server.
 
-Each stat earns points between a start value and a target, and the points add up to 100. The Scoring tab in the sheet controls all of it, so no code changes are needed.
+## How the data is read
 
-| Metric | Weight | 0 points at | Full points at |
-| --- | --- | --- | --- |
-| Table hours | 20 | 0 | 160 |
-| Blackjack POD | 10 | 40 | 60 |
-| Baccarat POD | 10 | 50 | 75 |
-| Wheel accuracy | 20 | 80 | 100 |
-| Evaluation | 20 | 50 | 100 |
-| Mistakes | 20 | 10 | 0 |
+Each dealer has their own Google Sheet, as today:
 
-**These numbers are placeholders.** Agree the real ones with management before anyone's rank or bonus depends on them.
-
-- For mistakes the target is lower than the start, so fewer is better. Any metric can be turned round the same way.
-- If a dealer has no value for a stat, its points are shared across their other stats.
-- Equal scores share a rank.
-- The level comes from the sheet. The portal shows who has reached the score for the next one, but never changes a level itself.
-
-## Connect the Google Sheet
-
-1. Host the app (below) and note its `https://` address.
-2. In the sheet, open **Extensions > Apps Script** and paste in [`google-sheet/Code.gs`](google-sheet/Code.gs).
-3. In **Project Settings > Script Properties**, add `PORTAL_URL` and `INGEST_TOKEN`.
-4. Run `setUp` once and allow access. It adds any missing tab, sends the first copy, and turns on live sync.
-
-| Tab | Columns |
+| Tab | What the portal reads |
 | --- | --- |
-| Dealers | Dealer ID, Name, Role, Access code, Level, Table hours, Blackjack POD, Baccarat POD, Wheel accuracy, Evaluation |
-| Mistakes | Date, Dealer ID, Game, Mistake, Comment |
-| Scoring | Metric, Weight, 0 points at, Full points at |
-| Levels | Level, Bonus, Score needed |
+| Results | Name and GP ID at the top, then one row per month under the `MONTH:` heading: Mistakes, Total Mistakes, Table hours, Evaluation, BJ POD, Wheel Acc%, BA POD, Final Score. Hidden columns are fine. |
+| December 2026, November 2026, … | The evaluation form: sections with their percentage, items with a tick box and remarks, `EVALUATION PER SHIFT`, and the text under `Commentary from Team Manager`. |
 
-- Put `Pit boss` in Role for pit bosses. Leave it empty for dealers.
-- Mistakes are counted from the Mistakes tab. To type the count yourself, add a `Mistakes` column to Dealers.
-- The portal shows whatever period the sheet holds. Clear the numbers at the start of a new month.
-- Anyone who can open the sheet can read the access codes, so share it with pit bosses only.
+- The **final score is taken from the sheet as it is**. The portal does not recalculate it.
+- If a sheet's GP ID does not match the person it is linked to, nothing is imported and the sync page says why. This stops one dealer's numbers showing under another name.
+- A cell that is not a number is skipped and listed on the sync page, so one typo never stops the rest.
+
+**Lucky points** live in a `Lucky points` tab (Date, GP ID, Points, Reason, Added by) in one central sync sheet, where pit bosses and Scheduling add them. Operations managers can also add them in the portal. Points count in the month they are earned.
+
+## Connect the sheets
+
+1. Host the portal (below) and note its `https://` address.
+2. Make one Google Sheet for the sync, owned by an account that can open every dealer's sheet.
+3. In it, open **Extensions > Apps Script** and paste [`google-sheet/Code.gs`](google-sheet/Code.gs).
+4. In **Project Settings > Script Properties** add `PORTAL_URL` and `SYNC_TOKEN`.
+5. Run `setUp` once and allow access. It adds the Lucky points tab and a one-minute timer.
+6. In the portal, add each dealer with their sheet link (one by one, or **Import list**).
+
+Every minute the script asks the portal which sheets to read, opens only the ones that changed since last time, and sends them. Edits to the Lucky points tab are sent at once. A run stops after four minutes and the rest are picked up next minute, so large studios are fine.
 
 ## Host it
 
-Any host that runs a Dockerfile works. Run one instance, because the live copy is held in memory. Set these variables:
+Any host that runs a Dockerfile works (Railway, Render, Fly.io, a company server). Run **one instance** and mount a volume at `/data`.
 
-| Name | Value |
+| Variable | Value |
 | --- | --- |
 | `SESSION_SECRET` | `openssl rand -hex 32` |
-| `INGEST_TOKEN` | `openssl rand -hex 32`, the same value as in the sheet |
+| `SYNC_TOKEN` | `openssl rand -hex 32`, the same value as in the sync sheet |
+| `ADMIN_ID`, `ADMIN_NAME`, `ADMIN_PASSWORD` | The first operations manager. Used only on the very first start. They must choose a new password when they sign in. |
 | `TIME_ZONE` | `Europe/Riga` by default |
-
-Mount a volume at `/data` to keep the last copy across restarts. Without one, the sheet refills the portal within five minutes.
-
-## Before using real data
-
-Performance figures, names and rankings are personal data about staff. Get written approval from the company, and have whoever handles GDPR there check who can see what.
+| `BRAND_NAME`, `BRAND_TAGLINE` | Optional. The name shown in the portal. |
 
 ## Security
 
-- Access codes are hashed on arrival. They are never stored or sent to a browser.
-- Changing a code, or deleting a dealer's row, signs that person out at once.
-- Five wrong codes lock that ID for 15 minutes.
-- Each browser receives only what its user may see, and the filtering happens on the server.
+- Passwords are hashed with scrypt. New accounts and resets get a one-time temporary password, and nothing is shown until the person chooses their own.
+- A password change, reset, role change or deactivation signs that person out on every device at once.
+- Five wrong passwords lock that ID for 15 minutes.
+- Sessions are `HttpOnly`, `SameSite=Strict` cookies. Requests from other websites are refused.
+- Role checks happen on the server, for every request and every live update.
+- Every change made in the portal is written to the activity log.
+
+## Before using real data
+
+Names, scores, evaluations and rankings are personal data about staff. Get written approval from the company, agree who sees what with whoever handles GDPR there, and confirm the scoring rules with management.
 
 ## Code
 
 ```
-shared/        scoring, ranking, sheet reading and sample data, used by server and browser
-server/        sign-in, live updates, sheet sync
+shared/        rules used by both server and browser: sheet reading, scores, lucky points, ranking, permissions, views
+server/        sign-in, live updates, admin actions, sync endpoints
 src/           the website (React)
-google-sheet/  the script that goes in the Google Sheet
+google-sheet/  the Apps Script for the sync sheet
 tests/         npm test
 ```
