@@ -5,54 +5,63 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createApp } from '../server/app.ts'
-import type { DealerView, PitView } from '../shared/types.ts'
+import type { DealerView, StaffView } from '../shared/types.ts'
+import { dealerSheet, SHEET_A, SHEET_B, tab } from './fixtures.ts'
 
-const TOKEN = 'test-ingest-token'
+const SYNC = 'sync-token-for-tests'
 const dataFile = join(mkdtempSync(join(tmpdir(), 'portal-')), 'data.json')
 const portal = createApp({
-  demo: false, sessionSecret: 'test-session-secret', ingestToken: TOKEN, dataFile,
-  timeZone: 'Europe/Riga', secureCookies: false, trustProxy: 0,
+  demo: false,
+  sessionSecret: 'session-secret-for-tests',
+  syncToken: SYNC,
+  dataFile,
+  timeZone: 'Europe/Riga',
+  secureCookies: false,
+  trustProxy: 0,
+  brand: { name: 'Dealer Portal', tagline: '' },
+  admin: { id: 'OM-01', name: 'Olivia Admin', password: 'first-pass-1' },
 })
 let url = ''
 let server: ReturnType<typeof portal.app.listen>
 
-const HEAD = ['Dealer ID', 'Name', 'Role', 'Access code', 'Level', 'Table hours', 'Blackjack POD', 'Baccarat POD', 'Wheel accuracy', 'Evaluation', 'Mistakes']
-const sheet = (annEvaluation: number, annCode = 'ann-code') => {
-  const rows = [
-    HEAD,
-    ['D-ANN', 'Ann', '', annCode, 2, 100, 55, 70, 95, annEvaluation, 1],
-    ['D-BOB', 'Bob', '', 'bob-code', 3, 120, 56, 71, 96, 80, 2],
-    ['P1', 'Pit', 'Pit boss', 'pit-code', '', '', '', '', '', '', ''],
-  ]
-  return { period: 'December 2026', tabs: { Dealers: { values: rows, display: rows.map((r) => r.map(String)) } } }
+const post = (path: string, body: unknown, cookie = '', headers: Record<string, string> = {}) =>
+  fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: JSON.stringify(body) })
+async function login(id: string, password: string) {
+  const res = await post('/api/login', { id, password })
+  return { status: res.status, body: (await res.json()) as Record<string, unknown>, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' }
 }
-const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-  fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
-const ingest = (body: unknown, token = TOKEN) => post('/api/ingest', body, { Authorization: `Bearer ${token}` })
-const login = async (id: string, code: string) => {
-  const res = await post('/api/login', { id, code })
-  return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' }
+const action = async (cookie: string, a: unknown) => {
+  const res = await post('/api/action', { action: a }, cookie)
+  return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: string; password?: string } }
 }
 async function open(cookie: string) {
   const res = await fetch(`${url}/api/stream`, { headers: { cookie } })
-  const reader = res.body!.getReader()
+  const reader = res.body?.getReader()
   let buffer = ''
   return {
     status: res.status,
     async next(): Promise<{ event: string; data: any }> {
-      while (!buffer.includes('\n\n')) {
-        const { value, done } = await reader.read()
-        if (done) throw new Error('stream ended')
+      for (;;) {
+        const i = buffer.indexOf('\n\n')
+        if (i >= 0) {
+          const block = buffer.slice(0, i)
+          buffer = buffer.slice(i + 2)
+          const event = /event: (.*)/.exec(block)
+          if (event) return { event: event[1]!, data: JSON.parse(/data: (.*)/.exec(block)![1]!) }
+          continue
+        }
+        const { value, done } = await reader!.read()
+        if (done) return { event: 'closed', data: null }
         buffer += new TextDecoder().decode(value)
       }
-      const i = buffer.indexOf('\n\n')
-      const block = buffer.slice(0, i)
-      buffer = buffer.slice(i + 2)
-      return { event: /event: (.*)/.exec(block)![1]!, data: JSON.parse(/data: (.*)/.exec(block)![1]!) }
     },
-    close: () => reader.cancel(),
+    close: () => reader?.cancel(),
   }
 }
+const sync = (body: unknown, token = SYNC) => post('/api/sync', body, '', { Authorization: `Bearer ${token}` })
+
+let om = ''
+let dealerPassword = ''
 
 before(async () => {
   server = portal.app.listen(0)
@@ -65,69 +74,95 @@ after(() => {
   server.closeAllConnections()
 })
 
-test('refuses a sync with the wrong token', async () => {
-  assert.equal((await ingest(sheet(90), 'wrong')).status, 401)
+test('the first admin must choose a new password before seeing anything', async () => {
+  const first = await login('om-01', 'first-pass-1')
+  assert.equal(first.body.mustChange, true)
+  const stream = await open(first.cookie)
+  assert.deepEqual(Object.keys((await stream.next()).data).sort(), ['me', 'mustChange', 'role'])
+  await stream.close()
+  assert.equal((await action(first.cookie, { type: 'team.save', team: { id: '', name: 'Team A', managerId: null } })).status, 403)
+  assert.equal((await post('/api/password', { current: 'first-pass-1', next: 'short' }, first.cookie)).status, 400)
+  const changed = await post('/api/password', { current: 'first-pass-1', next: 'a-much-better-pass-9' }, first.cookie)
+  assert.equal(changed.status, 200)
+  om = changed.headers.get('set-cookie')!.split(';')[0]!
+  assert.equal((await open(first.cookie)).status, 401, 'the old session must stop working')
 })
 
-test('a sheet edit reaches a signed-in dealer live', async () => {
-  assert.equal((await ingest(sheet(80))).status, 200)
-  const { cookie } = await login('d-ann', 'ann-code')
-  const stream = await open(cookie)
-  const first = (await stream.next()).data as DealerView
-  await ingest(sheet(90))
-  const second = (await stream.next()).data as DealerView
-  assert.ok(second.me.score > first.me.score)
-  assert.equal(second.events[0]!.text, 'Evaluation: 80 to 90')
+test('an admin sets up a team and a dealer, and gets a one-time password', async () => {
+  assert.equal((await action(om, { type: 'team.save', team: { id: '', name: 'Team A', managerId: null } })).status, 200)
+  const stream = await open(om)
+  const view = (await stream.next()).data as StaffView
+  await stream.close()
+  const team = view.teams[0]!.id
+  const made = await action(om, { type: 'person.create', person: { id: 'GP-27', name: 'Dana Dealer', role: 'dealer', teamId: team, sheetId: SHEET_A } })
+  assert.equal(made.status, 200)
+  assert.match(made.body.password!, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+  dealerPassword = made.body.password!
+  await action(om, { type: 'person.create', person: { id: 'GP-28', name: 'Eli Other', role: 'dealer', teamId: team, sheetId: SHEET_B } })
+})
+
+test('the sync script is told which sheets to read, and only with the right token', async () => {
+  assert.equal((await fetch(`${url}/api/sync/plan`)).status, 401)
+  const plan = await fetch(`${url}/api/sync/plan`, { headers: { Authorization: `Bearer ${SYNC}` } }).then((r) => r.json())
+  assert.deepEqual(plan.sheets.map((s: { dealerId: string }) => s.dealerId), ['GP-27', 'GP-28'])
+  assert.equal((await sync({ sheets: [] }, 'wrong')).status, 401)
+})
+
+test('a sheet edit reaches the signed-in dealer live, and only their own', async () => {
+  const first = await login('GP-27', dealerPassword)
+  assert.equal(first.body.mustChange, true)
+  const ok = await post('/api/password', { current: dealerPassword, next: 'dealer-pass-2027' }, first.cookie)
+  const dealer = ok.headers.get('set-cookie')!.split(';')[0]!
+  await sync({
+    sheets: [dealerSheet(SHEET_A, 'GP-27'), dealerSheet(SHEET_B, 'GP-28', [0, 0, 50, 95, 3.4, 0.95, 31, 80])],
+    lucky: tab([['Date', 'GP ID', 'Points', 'Reason', 'Added by'], ['2026-12-03', 'GP-27', 30, 'Extra shift', 'Scheduling']]),
+  })
+  const stream = await open(dealer)
+  const view = (await stream.next()).data as DealerView
+  assert.equal(view.profile.results[0]!.finalScore, 61.27)
+  assert.equal(view.profile.lucky[0]!.points, 30)
+  assert.equal(view.boards[view.months[0]!]!.rows[0]!.name, 'Eli Other')
+  assert.equal('profiles' in view, false)
+  await sync({ sheets: [dealerSheet(SHEET_A, 'GP-27', [1, 1, 40.5, 87.5, 3.5, 0.912, 32.4, 64.5])] })
+  const live = (await stream.next()).data as DealerView
+  assert.equal(live.profile.results[0]!.finalScore, 64.5)
+  assert.equal(live.feed[0]!.text, 'Final score 61.27 to 64.50')
   await stream.close()
 })
 
-test('a dealer sees only their own details', async () => {
-  const { cookie } = await login('D-ANN', 'ann-code')
-  const stream = await open(cookie)
-  const view = (await stream.next()).data
-  await stream.close()
-  assert.equal(view.role, 'dealer')
-  assert.equal('dealers' in view, false)
-  assert.deepEqual(Object.keys(view.board[0]).sort(), ['isMe', 'key', 'level', 'move', 'name', 'rank', 'score'])
-  const text = JSON.stringify(view)
-  for (const secret of ['D-BOB', 'D-ANN', 'code']) assert.ok(!text.includes(secret), secret)
+test('dealers cannot use admin actions', async () => {
+  const { cookie } = await login('GP-27', 'dealer-pass-2027')
+  const res = await action(cookie, { type: 'lucky.add', dealerId: 'GP-27', points: 240, reason: 'Myself', date: '2026-12-01' })
+  assert.equal(res.status, 400)
+  assert.match(res.body.error!, /Only operations managers/)
 })
 
-test('a pit boss sees every dealer', async () => {
-  const { cookie } = await login('P1', 'pit-code')
-  const stream = await open(cookie)
-  assert.equal(((await stream.next()).data as PitView).dealers.length, 2)
-  await stream.close()
+test('requests from other websites are refused', async () => {
+  const res = await post('/api/action', { action: { type: 'team.delete', id: 'x' } }, om, { Origin: 'https://evil.example' })
+  assert.equal(res.status, 403)
 })
 
-test('changing an access code signs that dealer out', async () => {
-  const { cookie } = await login('D-ANN', 'ann-code')
+test('a password reset or deactivation signs the person out everywhere', async () => {
+  const { cookie } = await login('GP-27', 'dealer-pass-2027')
   const stream = await open(cookie)
   await stream.next()
-  await ingest(sheet(90, 'new-code'))
-  assert.equal((await stream.next()).event, 'signed-out')
-  assert.equal((await fetch(`${url}/api/stream`, { headers: { cookie } })).status, 401)
-  await ingest(sheet(90))
+  const reset = await action(om, { type: 'person.reset', id: 'GP-27' })
+  assert.ok(reset.body.password)
+  assert.equal((await stream.next()).event, 'closed')
+  assert.equal((await open(cookie)).status, 401)
+  assert.equal((await login('GP-27', 'dealer-pass-2027')).status, 401)
+  const view = (await (await open(om)).next()).data as StaffView
+  const person = view.people.find((p) => p.id === 'GP-28')!
+  await action(om, { type: 'person.update', person: { ...person, active: false } })
+  assert.equal((await login('GP-28', 'anything')).status, 401)
 })
 
-test('an emptied sheet keeps the last good copy', async () => {
-  assert.equal((await ingest({ tabs: { Dealers: { values: [HEAD], display: [HEAD] } } })).status, 400)
-  assert.equal((await login('D-BOB', 'bob-code')).status, 200)
-})
-
-test('forged and missing sessions are refused', async () => {
-  const { cookie } = await login('D-BOB', 'bob-code')
-  for (const c of ['', 'dealer_session=x.y', `${cookie}x`]) {
-    assert.equal((await fetch(`${url}/api/stream`, { headers: { cookie: c } })).status, 401)
-  }
-})
-
-test('access codes are never written to disk', () => {
+test('passwords are never stored or sent in plain text', () => {
   const text = readFileSync(dataFile, 'utf8')
-  for (const code of ['ann-code', 'bob-code', 'pit-code']) assert.ok(!text.includes(code))
+  for (const p of ['first-pass-1', 'a-much-better-pass-9', 'dealer-pass-2027', dealerPassword]) assert.ok(!text.includes(p), p)
 })
 
-test('five wrong codes lock the account for a while', async () => {
-  for (let i = 0; i < 5; i++) assert.equal((await login('D-BOB', 'nope')).status, 401)
-  assert.equal((await login('D-BOB', 'bob-code')).status, 429)
+test('five wrong passwords lock that ID for a while', async () => {
+  for (let i = 0; i < 5; i++) assert.equal((await login('OM-01', 'wrong-password')).status, 401)
+  assert.equal((await login('OM-01', 'a-much-better-pass-9')).status, 429)
 })

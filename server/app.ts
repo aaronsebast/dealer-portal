@@ -1,191 +1,298 @@
-import express, { type Request, type Response } from 'express'
+import express, { type NextFunction, type Request, type Response } from 'express'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEMO_ME, demoState, demoTick } from '../shared/demo.ts'
-import { readSheet, type RawSheet } from '../shared/sheet.ts'
-import type { View } from '../shared/types.ts'
-import { applySnapshot, dealerView, pitView, ranksOf, type LiveState } from '../shared/views.ts'
-import { makeAuth, makeLimiter, safeEqual, type Account } from './auth.ts'
+import { ActionError, applyAction, type Action } from '../shared/actions.ts'
+import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
+import { ingest, type SyncPayload } from '../shared/ingest.ts'
+import { DEFAULT_SETTINGS } from '../shared/metrics.ts'
+import type { AccountInfo, Data, Person } from '../shared/types.ts'
+import { viewFor } from '../shared/views.ts'
+import { checkPassword, hashPassword, makeLimiter, makeSessions, passwordProblem, safeEqual, SESSION_HOURS, tempPassword, type Account } from './auth.ts'
 
 export interface Config {
   demo: boolean
   sessionSecret: string
-  ingestToken: string
+  syncToken: string
   dataFile: string
   timeZone: string
   secureCookies: boolean
   trustProxy: number
+  brand: { name: string; tagline: string }
+  /** First operations manager, used only when there is no data yet. */
+  admin?: { id: string; name: string; password: string }
   staticDir?: string
+  demoTickMs?: number
 }
 
-interface Saved {
-  state: LiveState
-  accounts: Account[]
-  day: string
+interface Store {
+  data: Data
+  accounts: Record<string, Account>
 }
 
-const COOKIE = 'dealer_session'
+const COOKIE = 'portal_session'
+
+export function emptyData(now: number): Data {
+  return {
+    people: [],
+    teams: [],
+    results: {},
+    evaluations: {},
+    lucky: [],
+    settings: DEFAULT_SETTINGS,
+    announcements: [],
+    audit: [],
+    feed: [],
+    sync: { lastAt: null, sheets: {}, problems: [] },
+    sample: false,
+    updatedAt: now,
+  }
+}
+
+function demoStore(now: number): Store {
+  const data = demoData(now)
+  const demoHash = hashPassword(DEMO_PASSWORD)
+  const logins = new Set<string>(DEMO_LOGINS.map((l) => l.id))
+  const accounts = Object.fromEntries(
+    data.people.map((p) => [p.id, { hash: logins.has(p.id) ? demoHash : '', mustChange: false, version: 1, lastLogin: logins.has(p.id) ? now - 86400e3 : null }]),
+  )
+  return { data, accounts }
+}
 
 export function createApp(config: Config) {
-  const auth = makeAuth(config.sessionSecret)
+  const sessions = makeSessions(config.sessionSecret)
   const perPerson = makeLimiter(5, 15 * 60_000)
-  const perAddress = makeLimiter(30, 15 * 60_000)
+  const perAddress = makeLimiter(40, 15 * 60_000)
+  const now = () => Date.now()
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: config.timeZone }).format(new Date())
+  const ctx = () => ({ now: now(), id: () => randomUUID().slice(0, 13), today: today() })
 
-  let saved: Saved | null = null
+  let store: Store
+  let demoBornAt = now()
   if (config.demo) {
-    saved = {
-      state: demoState(Date.now()),
-      day: today(),
-      accounts: [
-        { id: DEMO_ME, name: 'Marta O.', role: 'dealer', codeHash: 'demo-dealer' },
-        { id: 'PIT', name: 'Demo pit boss', role: 'pitboss', codeHash: 'demo-pitboss' },
-      ],
-    }
+    store = demoStore(now())
   } else if (existsSync(config.dataFile)) {
+    store = JSON.parse(readFileSync(config.dataFile, 'utf8')) as Store
+  } else {
+    if (!config.admin) throw new Error('No saved data yet. Set ADMIN_ID, ADMIN_NAME and ADMIN_PASSWORD to create the first operations manager.')
+    const { id, name, password } = config.admin
+    const data = emptyData(now())
+    data.people.push({ id: id.toUpperCase(), name, role: 'om', teamId: null, sheetId: null, active: true })
+    store = { data, accounts: { [id.toUpperCase()]: { hash: hashPassword(password), mustChange: true, version: 1, lastLogin: null } } }
+  }
+
+  // Saving: a short delay groups bursts of changes into one write. The file never half-writes.
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  const saveNow = () => {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    if (config.demo) return
     try {
-      saved = JSON.parse(readFileSync(config.dataFile, 'utf8')) as Saved
-    } catch {
-      console.error('Saved data could not be read. Waiting for the sheet to send a new copy.')
+      writeFileSync(`${config.dataFile}.tmp`, JSON.stringify(store), { mode: 0o600 })
+      renameSync(`${config.dataFile}.tmp`, config.dataFile)
+    } catch (e) {
+      console.error('Could not save data:', (e as Error).message)
     }
   }
-
-  const streams = new Map<Response, string | undefined>()
-
-  const viewFor = (token: string | undefined): View | null => {
-    const account = saved && auth.read(saved.accounts, token)
-    if (!saved || !account) return null
-    return account.role === 'pitboss'
-      ? pitView(saved.state, account.name, auth.publicKey)
-      : dealerView(saved.state, account.id, auth.publicKey)
+  const save = () => {
+    if (!saveTimer) saveTimer = setTimeout(saveNow, 300)
   }
+  if (!config.demo) saveNow()
 
-  const send = (res: Response, token: string | undefined) => {
-    const view = viewFor(token)
+  const accountInfo = (id: string): AccountInfo => ({ mustChange: store.accounts[id]?.mustChange ?? true, lastLogin: store.accounts[id]?.lastLogin ?? null })
+  const allAccounts = () => Object.fromEntries(Object.keys(store.accounts).map((id) => [id, accountInfo(id)]))
+
+  // Live connections. Each one gets its own filtered view whenever anything changes.
+  const streams = new Map<Response, string>()
+  const write = (res: Response, id: string) => {
+    const view = viewFor(store.data, id, accountInfo(id), store.data.people.find((p) => p.id === id)?.role === 'om' ? allAccounts() : undefined)
     if (view) return void res.write(`event: view\ndata: ${JSON.stringify(view)}\n\n`)
     res.write('event: signed-out\ndata: {}\n\n')
     res.end()
     streams.delete(res)
   }
-  const broadcast = () => streams.forEach((token, res) => send(res, token))
+  const broadcast = () => streams.forEach((id, res) => write(res, id))
+  /** Closes a person's open pages without a message. They reconnect, and a stale session is then refused. */
+  const drop = (id: string) =>
+    streams.forEach((owner, res) => {
+      if (owner !== id) return
+      res.end()
+      streams.delete(res)
+    })
+  const changed = () => {
+    save()
+    broadcast()
+  }
 
   const app = express()
   app.disable('x-powered-by')
   app.set('trust proxy', config.trustProxy)
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.set({
       'Content-Security-Policy':
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
       ...(config.secureCookies ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
     })
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store')
     next()
   })
-  app.use('/api', (_req, res, next) => {
-    res.set('Cache-Control', 'no-store')
+
+  // Requests from other sites are refused before anything else runs.
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.path.startsWith('/sync')) return next()
+    const origin = req.headers.origin
+    if (origin && new URL(origin).host !== req.headers.host) return void res.status(403).json({ error: 'Request blocked.' })
     next()
   })
 
   const tokenOf = (req: Request) =>
-    req.headers.cookie?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
+    req.headers.cookie
+      ?.split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${COOKIE}=`))
+      ?.slice(COOKIE.length + 1)
+  const who = (req: Request): Person | null => {
+    const id = sessions.read(tokenOf(req), store.accounts)
+    return store.data.people.find((p) => p.id === id && p.active) ?? null
+  }
+  const setCookie = (res: Response, id: string) =>
+    res.cookie(COOKIE, sessions.issue(id, store.accounts[id]!.version), {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: config.secureCookies,
+      maxAge: SESSION_HOURS * 3_600_000,
+      path: '/',
+    })
 
-  const signIn = (res: Response, account: Account) =>
-    res
-      .cookie(COOKIE, auth.issue(account), {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: config.secureCookies,
-        maxAge: auth.maxAgeSeconds * 1000,
-      })
-      .json({ ok: true })
-
-  app.get('/api/health', (_req, res) => void res.json({ ok: true, hasData: saved !== null }))
-  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo }))
+  app.get('/api/health', (_req, res) => void res.json({ ok: true, syncedAt: store.data.sync.lastAt }))
+  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: config.brand, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
 
   app.post('/api/login', express.json({ limit: '2kb' }), (req, res) => {
-    const { id, code, demo } = (req.body ?? {}) as Record<string, unknown>
-    if (config.demo) {
-      const account = saved!.accounts.find((a) => a.role === demo)
-      return void (account ? signIn(res, account) : res.status(400).json({ error: 'Pick a demo view.' }))
+    const body = (req.body ?? {}) as Record<string, unknown>
+    let id = typeof body.id === 'string' ? body.id.trim().toUpperCase() : ''
+    let password = typeof body.password === 'string' ? body.password : ''
+    if (config.demo && typeof body.demo === 'string') {
+      id = DEMO_LOGINS.find((l) => l.role === body.demo)?.id ?? ''
+      password = DEMO_PASSWORD
     }
-    if (typeof id !== 'string' || typeof code !== 'string' || !id.trim() || !code.trim()) {
-      return void res.status(400).json({ error: 'Enter your dealer ID and access code.' })
-    }
-    const person = id.trim().toLowerCase().slice(0, 64)
+    if (!id || !password) return void res.status(400).json({ error: 'Enter your ID and password.' })
+    const key = id.slice(0, 20)
     const address = req.ip ?? 'unknown'
-    if (perPerson.blocked(person) || perAddress.blocked(address)) {
-      return void res.status(429).json({ error: 'Too many wrong tries. Wait 15 minutes, or ask your pit boss for a new code.' })
+    if (perPerson.blocked(key) || perAddress.blocked(address)) {
+      return void res.status(429).json({ error: 'Too many attempts. Wait 15 minutes, or ask an operations manager to reset your password.' })
     }
-    if (!saved) return void res.status(503).json({ error: 'The sheet has not sent any data yet. Ask your pit boss to run the sync.' })
-    const account = auth.check(saved.accounts, id, code)
-    if (!account) {
-      perPerson.fail(person)
+    const person = store.data.people.find((p) => p.id === id)
+    const ok = checkPassword(password, store.accounts[id]?.hash)
+    if (!ok || !person) {
+      perPerson.fail(key)
       perAddress.fail(address)
-      return void res.status(401).json({ error: 'That ID and code do not match. Check both and try again.' })
+      return void res.status(401).json({ error: 'That ID and password do not match.' })
     }
-    perPerson.clear(person)
-    signIn(res, account)
+    if (!person.active) return void res.status(403).json({ error: 'This account is turned off. Speak to an operations manager.' })
+    perPerson.clear(key)
+    store.accounts[id]!.lastLogin = now()
+    save()
+    setCookie(res, id).json({ ok: true, mustChange: store.accounts[id]!.mustChange })
   })
 
-  app.post('/api/logout', (_req, res) => void res.clearCookie(COOKIE).json({ ok: true }))
+  app.post('/api/logout', (_req, res) => void res.clearCookie(COOKIE, { path: '/' }).json({ ok: true }))
+
+  app.post('/api/password', express.json({ limit: '2kb' }), (req, res) => {
+    const me = who(req)
+    if (!me) return void res.status(401).json({ error: 'Sign in again.' })
+    const { current, next } = (req.body ?? {}) as Record<string, unknown>
+    if (config.demo) return void res.status(400).json({ error: 'Passwords cannot be changed in the demo.' })
+    if (typeof current !== 'string' || !checkPassword(current, store.accounts[me.id]?.hash)) return void res.status(400).json({ error: 'Your current password is not right.' })
+    const problem = passwordProblem(next)
+    if (problem) return void res.status(400).json({ error: problem })
+    if (next === current) return void res.status(400).json({ error: 'Choose a password you have not used here.' })
+    const account = store.accounts[me.id]!
+    store.accounts[me.id] = { ...account, hash: hashPassword(next as string), mustChange: false, version: account.version + 1 }
+    drop(me.id)
+    save()
+    setCookie(res, me.id).json({ ok: true })
+  })
 
   app.get('/api/stream', (req, res) => {
-    const token = tokenOf(req)
-    if (!viewFor(token)) return void res.status(401).json({ error: 'Sign in first.' })
+    const me = who(req)
+    if (!me) return void res.status(401).json({ error: 'Sign in first.' })
     res.set({ 'Content-Type': 'text/event-stream', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
     res.flushHeaders()
-    streams.set(res, token)
+    res.write('retry: 2000\n\n')
+    streams.set(res, me.id)
     req.on('close', () => streams.delete(res))
-    send(res, token)
+    write(res, me.id)
   })
 
-  /** The Google Sheet posts its whole content here each time it is edited. */
-  app.post(
-    '/api/ingest',
-    (req, res, next) => {
-      const given = req.headers.authorization?.replace(/^Bearer /, '') ?? ''
-      if (config.demo || !config.ingestToken || !safeEqual(given, config.ingestToken)) {
-        return void res.status(401).json({ error: 'Wrong sync token.' })
+  app.post('/api/action', express.json({ limit: '64kb' }), (req, res) => {
+    const me = who(req)
+    if (!me) return void res.status(401).json({ error: 'Sign in again.' })
+    if (store.accounts[me.id]?.mustChange) return void res.status(403).json({ error: 'Choose a new password first.' })
+    try {
+      const outcome = applyAction(store.data, me, (req.body as { action: Action }).action, ctx())
+      const c = ctx()
+      store.data = {
+        ...outcome.data,
+        audit: [{ id: c.id(), at: c.now, actor: me.name, actorId: me.id, text: outcome.audit }, ...outcome.data.audit].slice(0, 2000),
       }
-      next()
-    },
-    express.json({ limit: '5mb' }),
-    (req, res) => {
-      const raw = req.body as RawSheet | undefined
-      if (!Array.isArray(raw?.tabs?.['Dealers']?.display) || !Array.isArray(raw.tabs['Dealers'].values)) {
-        return void res.status(400).json({ error: 'The Dealers tab is missing.' })
+      let password: string | undefined
+      const { create, reset, signOut } = outcome.account ?? {}
+      if (create || reset) {
+        password = tempPassword()
+        const id = (create ?? reset)!
+        store.accounts[id] = { hash: hashPassword(password), mustChange: true, version: (store.accounts[id]?.version ?? 0) + 1, lastLogin: store.accounts[id]?.lastLogin ?? null }
+        if (reset) drop(reset)
       }
-      const { snapshot, logins } = readSheet(raw)
-      // A half-cleared sheet should not sign everyone out and wipe the board.
-      if (!snapshot.dealers.length) return void res.status(400).json({ error: 'No dealers found. Keeping the last good copy.' })
-      const now = Date.now()
-      const day = today()
-      const state: LiveState = saved
-        ? applySnapshot(saved.state, snapshot, now, saved.day !== day)
-        : { snapshot, events: [], dayRanks: ranksOf(snapshot), updatedAt: now, sample: false }
-      saved = { state, accounts: auth.accounts(logins), day }
-      try {
-        writeFileSync(`${config.dataFile}.tmp`, JSON.stringify(saved), { mode: 0o600 })
-        renameSync(`${config.dataFile}.tmp`, config.dataFile)
-      } catch (e) {
-        console.error('Could not save a copy to disk:', (e as Error).message)
+      if (signOut) {
+        store.accounts[signOut] = { ...store.accounts[signOut]!, version: store.accounts[signOut]!.version + 1 }
+        drop(signOut)
       }
-      broadcast()
-      res.json({ ok: true, dealers: snapshot.dealers.length, problems: snapshot.problems })
-    },
-  )
+      changed()
+      res.json({ ok: true, password })
+    } catch (e) {
+      if (e instanceof ActionError) return void res.status(400).json({ error: e.message })
+      throw e
+    }
+  })
+
+  // The Google Sheets script uses these two. It asks which sheets to read, then sends what changed.
+  const syncAuth = (req: Request, res: Response, next: NextFunction) => {
+    const given = req.headers.authorization?.replace(/^Bearer /, '') ?? ''
+    if (config.demo || !config.syncToken || !safeEqual(given, config.syncToken)) return void res.status(401).json({ error: 'Wrong sync token.' })
+    next()
+  }
+  app.get('/api/sync/plan', syncAuth, (_req, res) => {
+    const sheets = store.data.people
+      .filter((p) => p.role === 'dealer' && p.active && p.sheetId)
+      .map((p) => ({ dealerId: p.id, sheetId: p.sheetId, modified: store.data.sync.sheets[p.id]?.modified ?? null }))
+    res.json({ sheets })
+  })
+  app.post('/api/sync', syncAuth, express.json({ limit: '25mb' }), (req, res) => {
+    const payload = req.body as SyncPayload
+    if (!payload || (payload.sheets !== undefined && !Array.isArray(payload.sheets))) return void res.status(400).json({ error: 'Nothing to read.' })
+    for (const s of payload.sheets ?? []) {
+      if (typeof s?.sheetId !== 'string' || ((typeof s.tabs !== 'object' || !s.tabs) && typeof s.error !== 'string')) return void res.status(400).json({ error: 'A sheet in the payload is malformed.' })
+    }
+    const c = ctx()
+    store.data = ingest(store.data, payload, c.now, c.id)
+    changed()
+    const problems = Object.entries(store.data.sync.sheets).filter(([, s]) => s.problems.length).length + store.data.sync.problems.length
+    res.json({ ok: true, read: payload.sheets?.length ?? 0, problems })
+  })
 
   app.use('/api', (_req, res) => void res.status(404).json({ error: 'Not found' }))
 
   if (config.staticDir) {
-    app.use(express.static(config.staticDir, { index: 'index.html' }))
+    app.use(express.static(config.staticDir, { index: 'index.html', maxAge: '1h' }))
     app.use((_req, res) => void res.sendFile(join(config.staticDir!, 'index.html')))
   }
 
-  app.use((err: { status?: number }, _req: Request, res: Response, _next: express.NextFunction) => {
+  app.use((err: { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
     if (!err.status) console.error(err)
-    res.status(err.status ?? 500).json({ error: 'That request could not be handled.' })
+    res.status(err.status ?? 500).json({ error: err.type === 'entity.parse.failed' ? 'The request was not valid JSON.' : 'Something went wrong. Try again.' })
   })
 
   const timers = [setInterval(() => streams.forEach((_, res) => res.write(': keep-alive\n\n')), 25_000)]
@@ -193,9 +300,14 @@ export function createApp(config: Config) {
     let n = 0
     timers.push(
       setInterval(() => {
-        saved!.state = demoTick(saved!.state, Date.now(), n++)
+        // The demo starts fresh every hour, so anything typed into it does not stay around.
+        if (now() - demoBornAt > 3_600_000) {
+          store = demoStore(now())
+          demoBornAt = now()
+        }
+        store.data = demoTick(store.data, now(), n++)
         broadcast()
-      }, 5000),
+      }, config.demoTickMs ?? 6000),
     )
   }
 
@@ -204,6 +316,7 @@ export function createApp(config: Config) {
     close() {
       timers.forEach(clearInterval)
       streams.forEach((_, res) => res.end())
+      saveNow()
     },
   }
 }

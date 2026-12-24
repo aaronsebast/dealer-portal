@@ -1,191 +1,238 @@
-import { DEFAULT_RULES, METRICS, METRIC_KEYS } from './score.ts'
-import type { Dealer, Level, MetricKey, Mistake, Role, Rule, Snapshot } from './types.ts'
+import { emptyResult, monthIndex, toMonthKey } from './metrics.ts'
+import type { EvalSection, Evaluation, LuckyEntry, MonthKey, MonthResult, ResultKey } from './types.ts'
 
 /** One tab as Apps Script sends it: raw values, and the text exactly as the sheet shows it. */
 export interface RawTab {
   values: unknown[][]
   display: string[][]
 }
+
 export interface RawSheet {
-  period?: string
-  tabs: Record<string, RawTab | undefined>
+  sheetId: string
+  /** Drive's last-modified time, in milliseconds. */
+  modified?: number
+  tabs: Record<string, RawTab>
+  /** Set by the script when the sheet could not be opened. */
+  error?: string
 }
 
-/** Login rows are kept apart from the snapshot so access codes never reach a view. */
-export interface Login {
-  id: string
-  name: string
-  role: Role
-  code: string
+export interface ParsedSheet {
+  gpId: string | null
+  name: string | null
+  results: MonthResult[]
+  evaluations: Evaluation[]
+  problems: string[]
 }
 
-const HEADERS: Record<string, string[]> = {
-  id: ['dealer id', 'id', 'employee id'],
-  name: ['name', 'dealer', 'dealer name'],
-  role: ['role'],
-  code: ['access code', 'code', 'pin'],
-  level: ['level'],
-  hours: ['table hours', 'hours'],
-  bjPod: ['blackjack pod', 'bj pod'],
-  bacPod: ['baccarat pod', 'bac pod'],
-  wheel: ['roulette wheel accuracy', 'wheel accuracy', 'roulette accuracy'],
-  evaluation: ['evaluation', 'evaluation score'],
+const clean = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/[:%]/g, '').replace(/\s+/g, ' ').trim()
+
+const COLUMNS: Record<ResultKey, string[]> = {
   mistakes: ['mistakes'],
-  date: ['date'],
-  game: ['game', 'table'],
-  type: ['mistake', 'type'],
-  comment: ['comment', 'note', 'notes'],
-  metric: ['metric'],
-  weight: ['weight'],
-  zero: ['0 points at', 'zero points at'],
-  full: ['full points at'],
-  bonus: ['bonus'],
-  minScore: ['score needed', 'min score', 'minimum score'],
+  totalMistakes: ['total mistakes'],
+  hours: ['table hours', 'hours'],
+  evaluation: ['evaluation'],
+  bjPod: ['bj pod', 'blackjack pod'],
+  wheel: ['wheel acc', 'wheel accuracy', 'wheel'],
+  baPod: ['ba pod', 'baccarat pod', 'bac pod'],
+  finalScore: ['final score', 'score'],
 }
 
-const clean = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+const GP_ID = /^[a-z]{1,4}[- ]?\d{1,5}$/i
+const MONTH_TAB = /^([a-z]+)\s+(\d{4})$/i
 
 interface Cell {
-  text: string
   num: number | null
+  percent: boolean
   bad: boolean
+  text: string
 }
 
-export function parseNumber(value: unknown, display: string): { num: number | null; bad: boolean } {
-  const text = display.trim()
-  if (text === '' || text === '-') return { num: null, bad: false }
+/** Reads a cell the way people type it: 97,5 or 97.5% or 0.975 formatted as a percentage. */
+export function readCell(value: unknown, display: unknown): Cell {
+  const text = String(display ?? '').trim()
   const percent = text.endsWith('%')
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return { num: null, bad: true }
-    // A cell formatted as a percentage holds 0.975 and shows 97.5%.
-    return { num: percent ? Math.round(value * 1e6) / 1e4 : value, bad: false }
-  }
+  if (text === '' || text === '-' || text === '–') return { num: null, percent, bad: false, text }
+  if (typeof value === 'number') return Number.isFinite(value) ? { num: value, percent, bad: false, text } : { num: null, percent, bad: true, text }
   const n = Number(text.replace('%', '').replace(/\s/g, '').replace(',', '.'))
-  return Number.isFinite(n) ? { num: n, bad: false } : { num: null, bad: true }
+  if (!Number.isFinite(n)) return { num: null, percent, bad: true, text }
+  return { num: percent ? n / 100 : n, percent, bad: false, text }
 }
 
-function readTab(tab: RawTab | undefined): { row: number; get: (key: string) => Cell; has: (key: string) => boolean }[] {
-  const head = tab?.display[0]
-  if (!tab || !head) return []
-  const col = new Map<string, number>()
-  for (const [key, names] of Object.entries(HEADERS)) {
-    const i = head.findIndex((h) => names.includes(clean(h)))
-    if (i >= 0) col.set(key, i)
-  }
-  return tab.display.slice(1).flatMap((cells, i) => {
-    if (cells.every((c) => String(c).trim() === '')) return []
-    const get = (key: string): Cell => {
-      const c = col.get(key)
-      if (c === undefined) return { text: '', num: null, bad: false }
-      const text = String(cells[c] ?? '').trim()
-      return { text, ...parseNumber(tab.values[i + 1]?.[c], text) }
-    }
-    return [{ row: i + 2, get, has: (key: string) => col.has(key) }]
-  })
+const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d
+
+function normalise(key: ResultKey, cell: Cell): number | null {
+  if (cell.num === null) return null
+  if (key === 'wheel') return round(cell.num > 1.5 ? cell.num / 100 : cell.num, 4)
+  if (key === 'evaluation') return round(cell.percent || cell.num <= 1.5 ? cell.num * 100 : cell.num, 2)
+  return round(cell.num, 4)
 }
 
-export function readSheet(raw: RawSheet): { snapshot: Snapshot; logins: Login[] } {
+const findTab = (tabs: Record<string, RawTab>, name: string) =>
+  Object.entries(tabs).find(([n]) => clean(n) === name)?.[1]
+
+export function parseDealerSheet(sheet: RawSheet, now: Date): ParsedSheet {
   const problems: string[] = []
-  const dealers: Dealer[] = []
-  const logins: Login[] = []
-  const seen = new Set<string>()
+  const tabYears = new Map<number, number[]>()
+  const evaluations: Evaluation[] = []
 
-  const number = (tab: string, row: number, label: string, cell: Cell) => {
-    if (cell.bad) problems.push(`${tab} tab, row ${row}: ${label} is "${cell.text}", which is not a number.`)
-    return cell.num
+  for (const [name, tab] of Object.entries(sheet.tabs)) {
+    const m = MONTH_TAB.exec(name.trim())
+    const index = m ? monthIndex(m[1]!) : -1
+    if (!m || index < 0) continue
+    const year = Number(m[2])
+    tabYears.set(index, [...(tabYears.get(index) ?? []), year])
+    const evaluation = parseEvaluation(tab, toMonthKey(year, index))
+    if (evaluation) evaluations.push(evaluation)
   }
 
-  const people = readTab(raw.tabs['Dealers'])
-  for (const { row, get } of people) {
-    const id = get('id').text
-    const name = get('name').text
-    if (!id || !name) {
-      problems.push(`Dealers tab, row ${row}: ${id ? 'name' : 'dealer ID'} is missing, so this row is skipped.`)
-      continue
+  const results: MonthResult[] = []
+  let gpId: string | null = null
+  let name: string | null = null
+  const tab = findTab(sheet.tabs, 'results')
+  if (!tab) {
+    problems.push('The Results tab is missing.')
+  } else {
+    const headerRow = tab.display.findIndex((row) => row.some((c) => clean(c) === 'month'))
+    if (headerRow < 0) {
+      problems.push('Results tab: no "MONTH" heading was found.')
+    } else {
+      for (const row of tab.display.slice(0, headerRow)) {
+        for (const c of row) {
+          const t = String(c ?? '').trim()
+          if (!t) continue
+          if (!gpId && GP_ID.test(t)) gpId = t.toUpperCase().replace(' ', '-')
+          else if (!name && /^[\p{L}][\p{L} .'-]+$/u.test(t) && !/target/i.test(t)) name = t.replace(/\s+/g, ' ')
+        }
+      }
+      const head = tab.display[headerRow]!
+      const monthCol = head.findIndex((c) => clean(c) === 'month')
+      const cols = new Map<ResultKey, number>()
+      head.forEach((h, i) => {
+        const key = (Object.keys(COLUMNS) as ResultKey[]).find((k) => COLUMNS[k].includes(clean(h)))
+        if (key && !cols.has(key)) cols.set(key, i)
+      })
+      if (!cols.has('finalScore')) problems.push('Results tab: no "Final Score" column was found.')
+
+      let prevIndex = -1
+      let year = now.getFullYear()
+      tab.display.slice(headerRow + 1).forEach((row, i) => {
+        const label = String(row[monthCol] ?? '').trim()
+        const index = monthIndex(label)
+        if (index < 0) return
+        const fromTabs = tabYears.get(index)
+        if (fromTabs?.length === 1) year = fromTabs[0]!
+        else if (prevIndex < 0) year = index > now.getMonth() ? now.getFullYear() - 1 : now.getFullYear()
+        else if (index >= prevIndex) year -= 1
+        prevIndex = index
+        const result = emptyResult(toMonthKey(year, index))
+        for (const [key, c] of cols) {
+          const cell = readCell(tab.values[headerRow + 1 + i]?.[c], row[c])
+          if (cell.bad) problems.push(`Results tab, ${label}: "${cell.text}" under ${head[c]} is not a number.`)
+          result[key] = normalise(key, cell)
+        }
+        if (results.some((r) => r.month === result.month)) return
+        results.push(result)
+      })
+      if (!results.length) problems.push('Results tab: no month rows were found under the heading.')
     }
-    if (seen.has(clean(id))) {
-      problems.push(`Dealers tab, row ${row}: dealer ID ${id} is used twice. Only the first row counts.`)
-      continue
-    }
-    seen.add(clean(id))
-    const role: Role = clean(get('role').text).replace(/\s/g, '') === 'pitboss' ? 'pitboss' : 'dealer'
-    const code = get('code').text
-    if (code.length < 6) problems.push(`Dealers tab, row ${row}: ${name} needs an access code of at least 6 characters to sign in.`)
-    else logins.push({ id, name, role, code })
-    if (role === 'pitboss') continue
-    const stats = Object.fromEntries(
-      METRIC_KEYS.map((key) => [key, number('Dealers', row, METRICS[key].label, get(key))]),
-    ) as Dealer['stats']
-    dealers.push({ id, name, level: number('Dealers', row, 'Level', get('level')), stats })
   }
 
-  const ids = new Map(dealers.map((d) => [clean(d.id), d.id]))
-  const mistakes: Mistake[] = []
-  for (const { row, get } of readTab(raw.tabs['Mistakes'])) {
-    const dealerId = ids.get(clean(get('id').text))
-    if (!dealerId) {
-      problems.push(`Mistakes tab, row ${row}: no dealer has the ID "${get('id').text}".`)
-      continue
+  results.sort((a, b) => b.month.localeCompare(a.month))
+  evaluations.sort((a, b) => b.month.localeCompare(a.month))
+  return { gpId, name, results, evaluations, problems }
+}
+
+/**
+ * Reads an evaluation form. Section rows carry a percentage, item rows carry a checkbox,
+ * and everything under "Commentary" is the team manager's note.
+ */
+export function parseEvaluation(tab: RawTab, month: MonthKey): Evaluation | null {
+  const sections: EvalSection[] = []
+  const details: { label: string; value: string }[] = []
+  const comment: string[] = []
+  let score: number | null = null
+  let inComment = false
+
+  tab.display.forEach((row, r) => {
+    const values = tab.values[r] ?? []
+    const box = values.find((v) => typeof v === 'boolean') as boolean | undefined
+    const texts = row
+      .map((c, i) => ({ t: String(c ?? '').trim(), i }))
+      .filter(({ t, i }) => t && typeof values[i] !== 'boolean' && !/^(true|false|remarks)$/i.test(t))
+    if (!texts.length) return
+    if (inComment) {
+      comment.push(texts.map((x) => x.t).join(' '))
+      return
     }
-    mistakes.push({
-      dealerId,
-      date: get('date').text,
-      game: get('game').text,
-      type: get('type').text || 'Mistake',
-      comment: get('comment').text,
+    const pct = texts.find(({ t }) => /^\d+(?:[.,]\d+)?\s*%$/.test(t))
+    const words = texts.filter((x) => x !== pct)
+    const label = words[0]?.t ?? ''
+    if (!pct && /^(commentary|comments?)\b/i.test(label)) {
+      inComment = true
+      return
+    }
+    if (pct && /evaluation/i.test(label)) {
+      score = Number(pct.t.replace('%', '').replace(',', '.'))
+      return
+    }
+    if (pct && box === undefined && label) {
+      sections.push({ name: label, weight: Number(pct.t.replace('%', '').replace(',', '.')), items: [] })
+      return
+    }
+    const section = sections.at(-1)
+    if (box !== undefined && section && label) {
+      section.items.push({ name: label, ok: box, note: words.slice(1).map((x) => x.t).join(' ') })
+      return
+    }
+    if (!sections.length && words.length >= 2) details.push({ label: label.replace(/:$/, ''), value: words.slice(1).map((x) => x.t).join(', ') })
+  })
+
+  if (!sections.length && score === null && !comment.length) return null
+  return { month, score, sections, comment: comment.join('\n\n').trim(), details }
+}
+
+/** The "Lucky points" tab: Date, GP ID, Points, Reason, Added by. */
+export function parseLucky(tab: RawTab | undefined, known: Set<string>): { entries: LuckyEntry[]; problems: string[] } {
+  const entries: LuckyEntry[] = []
+  const problems: string[] = []
+  const head = tab?.display[0]?.map(clean)
+  if (!tab || !head) return { entries, problems }
+  const col = (...names: string[]) => head.findIndex((h) => names.includes(h))
+  const c = { date: col('date'), id: col('gp id', 'dealer id', 'id'), points: col('points', 'lucky points'), reason: col('reason', 'for'), by: col('added by', 'by') }
+  if (c.id < 0 || c.points < 0) return { entries, problems: ['Lucky points tab needs "GP ID" and "Points" columns.'] }
+  tab.display.slice(1).forEach((row, i) => {
+    const r = i + 2
+    if (row.every((x) => !String(x ?? '').trim())) return
+    const id = String(row[c.id] ?? '').trim().toUpperCase().replace(' ', '-')
+    const points = readCell(tab.values[i + 1]?.[c.points], row[c.points]).num
+    const date = toIsoDate(String(row[c.date] ?? ''))
+    if (!known.has(id)) return void problems.push(`Lucky points tab, row ${r}: no dealer has the ID "${id}".`)
+    if (points === null || !Number.isFinite(points)) return void problems.push(`Lucky points tab, row ${r}: points must be a number.`)
+    if (!date) return void problems.push(`Lucky points tab, row ${r}: the date must look like 2026-12-24 or 24.12.2026.`)
+    entries.push({
+      id: `sheet-${r}`,
+      dealerId: id,
+      date,
+      points: Math.round(points),
+      reason: String(row[c.reason] ?? '').trim() || 'Lucky points',
+      by: String(row[c.by] ?? '').trim() || 'Sheet',
+      source: 'sheet',
     })
-  }
-  // With no Mistakes column in the Dealers tab, the log itself is the count.
-  if (raw.tabs['Mistakes'] && people[0] && !people[0].has('mistakes')) {
-    for (const d of dealers) d.stats.mistakes = mistakes.filter((m) => m.dealerId === d.id).length
-  }
-
-  return {
-    snapshot: {
-      period: raw.period?.trim() || 'This month',
-      dealers,
-      mistakes,
-      rules: readRules(raw.tabs['Scoring'], problems),
-      levels: readLevels(raw.tabs['Levels'], problems),
-      problems,
-    },
-    logins,
-  }
+  })
+  return { entries, problems }
 }
 
-function readRules(tab: RawTab | undefined, problems: string[]): Rule[] {
-  const rules: Rule[] = []
-  for (const { row, get } of readTab(tab)) {
-    const name = clean(get('metric').text)
-    const key = METRIC_KEYS.find((k: MetricKey) => HEADERS[k]!.includes(name))
-    const weight = get('weight').num
-    const zero = get('zero').num
-    const full = get('full').num
-    if (!key || weight === null || weight < 0 || zero === null || full === null) {
-      problems.push(`Scoring tab, row ${row}: "${get('metric').text}" needs a known metric name, a weight, and both points columns.`)
-      continue
-    }
-    if (rules.some((r) => r.key === key)) {
-      problems.push(`Scoring tab, row ${row}: ${METRICS[key].label} is listed twice. Only the first row counts.`)
-      continue
-    }
-    if (weight > 0) rules.push({ key, weight, zero, full })
-  }
-  if (rules.length) return rules
-  problems.push('Scoring tab is empty or missing, so the score uses placeholder rules.')
-  return DEFAULT_RULES
+export function toIsoDate(text: string): string | null {
+  const t = text.trim()
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t)
+  if (m) return valid(+m[1]!, +m[2]!, +m[3]!)
+  m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(t)
+  if (m) return valid(+m[3]!, +m[2]!, +m[1]!)
+  return null
 }
 
-function readLevels(tab: RawTab | undefined, problems: string[]): Level[] {
-  const levels: Level[] = []
-  for (const { row, get } of readTab(tab)) {
-    const level = get('level').num
-    const minScore = get('minScore').num
-    if (level === null || minScore === null) {
-      problems.push(`Levels tab, row ${row}: a level number and the score needed are both required.`)
-      continue
-    }
-    levels.push({ level, minScore, bonus: get('bonus').text })
-  }
-  return levels.sort((a, b) => a.level - b.level)
+function valid(y: number, m: number, d: number): string | null {
+  const date = new Date(Date.UTC(y, m - 1, d))
+  if (date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }

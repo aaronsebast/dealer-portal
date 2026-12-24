@@ -1,17 +1,43 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { Login } from '../shared/sheet.ts'
-import type { Role } from '../shared/types.ts'
+import { createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto'
 
 export interface Account {
-  id: string
-  name: string
-  role: Role
-  /** Keyed hash of the access code. The code itself is dropped as soon as the sheet is read. */
-  codeHash: string
+  /** scrypt$<salt>$<hash>, both base64url. */
+  hash: string
+  mustChange: boolean
+  /** Bumped on every password change, reset, role change or deactivation. Old sessions stop working. */
+  version: number
+  lastLogin: number | null
 }
 
-const SESSION_HOURS = 12
-const norm = (id: string) => id.trim().toLowerCase()
+const KEYLEN = 32
+const PARAMS = { N: 16384, r: 8, p: 1 }
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16)
+  return `scrypt$${salt.toString('base64url')}$${scryptSync(password, salt, KEYLEN, PARAMS).toString('base64url')}`
+}
+
+export function checkPassword(password: string, stored: string | undefined): boolean {
+  const [kind, salt, hash] = (stored ?? '').split('$')
+  // Same work for unknown IDs, so response time does not reveal which IDs exist.
+  const s = kind === 'scrypt' && salt ? Buffer.from(salt, 'base64url') : Buffer.alloc(16)
+  const actual = scryptSync(password, s, KEYLEN, PARAMS)
+  const expected = kind === 'scrypt' && hash ? Buffer.from(hash, 'base64url') : Buffer.alloc(KEYLEN, 1)
+  return expected.length === KEYLEN && timingSafeEqual(actual, expected) && kind === 'scrypt'
+}
+
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+/** Easy to read out loud: no 0/O or 1/I/L. */
+export function tempPassword(): string {
+  return Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')).join('-')
+}
+
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== 'string' || password.length < 10) return 'Use at least 10 characters.'
+  if (password.length > 128) return 'Use 128 characters or fewer.'
+  if (!/[a-zA-Z]/.test(password) || !/[^a-zA-Z]/.test(password)) return 'Mix letters with numbers or symbols.'
+  return null
+}
 
 export function safeEqual(a: string, b: string): boolean {
   const x = createHmac('sha256', 'cmp').update(a).digest()
@@ -19,46 +45,29 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(x, y)
 }
 
-export function makeAuth(secret: string) {
-  const mac = (purpose: string, text: string) =>
-    createHmac('sha256', secret).update(`${purpose}\0${text}`).digest('base64url')
+export const SESSION_HOURS = 12
 
-  const hashCode = (id: string, code: string) => mac('code', `${norm(id)}\0${code.trim()}`)
-
+export function makeSessions(secret: string) {
+  const sign = (body: string) => createHmac('sha256', secret).update(body).digest('base64url')
   return {
-    /** Stable public handle for a dealer, so login IDs are never shown to colleagues. */
-    publicKey: (id: string) => mac('key', id).slice(0, 12),
-
-    accounts: (logins: Login[]): Account[] =>
-      logins.map(({ id, name, role, code }) => ({ id, name, role, codeHash: hashCode(id, code) })),
-
-    check(accounts: Account[], id: string, code: string): Account | null {
-      const account = accounts.find((a) => norm(a.id) === norm(id))
-      const ok = safeEqual(account?.codeHash ?? 'none', hashCode(id, code))
-      return account && ok ? account : null
+    issue(id: string, version: number, now = Date.now()): string {
+      const body = Buffer.from(JSON.stringify({ id, v: version, exp: now + SESSION_HOURS * 3_600_000 })).toString('base64url')
+      return `${body}.${sign(body)}`
     },
-
-    issue(account: Account, now = Date.now()): string {
-      const body = Buffer.from(
-        JSON.stringify({ id: account.id, v: account.codeHash.slice(0, 10), exp: now + SESSION_HOURS * 3_600_000 }),
-      ).toString('base64url')
-      return `${body}.${mac('session', body)}`
-    },
-
-    /** Re-checked against the sheet every time: a new code, or a deleted row, signs the person out. */
-    read(accounts: Account[], token: string | undefined, now = Date.now()): Account | null {
+    read(token: string | undefined, accounts: Record<string, Account>, now = Date.now()): string | null {
       const [body, sig] = (token ?? '').split('.')
-      if (!body || !sig || !safeEqual(sig, mac('session', body))) return null
-      const { id, v, exp } = JSON.parse(Buffer.from(body, 'base64url').toString()) as { id: string; v: string; exp: number }
-      if (exp < now) return null
-      return accounts.find((a) => a.id === id && a.codeHash.slice(0, 10) === v) ?? null
+      if (!body || !sig || !safeEqual(sig, sign(body))) return null
+      try {
+        const { id, v, exp } = JSON.parse(Buffer.from(body, 'base64url').toString()) as { id: string; v: number; exp: number }
+        return exp > now && accounts[id]?.version === v ? id : null
+      } catch {
+        return null
+      }
     },
-
-    maxAgeSeconds: SESSION_HOURS * 3600,
   }
 }
 
-/** Counts failed sign-ins per key inside a sliding window. */
+/** Counts failures per key inside a sliding window. */
 export function makeLimiter(max: number, windowMs: number) {
   const fails = new Map<string, number[]>()
   const recent = (key: string, now: number) => (fails.get(key) ?? []).filter((t) => t > now - windowMs)
@@ -68,6 +77,6 @@ export function makeLimiter(max: number, windowMs: number) {
       if (fails.size > 10_000) for (const k of fails.keys()) if (!recent(k, now).length) fails.delete(k)
       fails.set(key, [...recent(key, now), now])
     },
-    clear: (key: string) => fails.delete(key),
+    clear: (key: string) => void fails.delete(key),
   }
 }
