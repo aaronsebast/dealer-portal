@@ -4,3 +4,7 @@ dist-preview
 .git
 .env
 portal-data.json*
+google-key*.json
+images
+brand-logo-*
+tests

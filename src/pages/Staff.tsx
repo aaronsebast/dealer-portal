@@ -1,9 +1,13 @@
 import { month as monthText, STAT_SHORT, t } from '../i18n.ts'
 import { useMemo, useState } from 'react'
+import { noticeFor } from '../../shared/actions.ts'
 import { average, RESULT_KEYS, luckyFor, onTarget, previousMonth, show, TARGET_KEYS, total } from '../../shared/metrics.ts'
 import type { MonthKey, MonthResult, Profile, ResultKey, StaffView } from '../../shared/types.ts'
 import { LineChart } from '../ui/charts.tsx'
+import type { Portal } from '../portal.ts'
 import { Feed, TeamBars } from '../ui/blocks.tsx'
+import { EditStatsModal } from './Control.tsx'
+import { ReaderStrip } from './Sheets.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { ago, Avatar, Card, Delta, Empty, Pill, SortHead } from '../ui/kit.tsx'
 
@@ -45,7 +49,9 @@ function Summary({ view, profiles, month, compare }: { view: StaffView; profiles
 
 type SortKey = ResultKey | 'name' | 'lucky' | 'rank'
 
-function DealerTable({ view, profiles, month, showTeam }: { view: StaffView; profiles: Profile[]; month: MonthKey; showTeam?: boolean }) {
+function DealerTable({ view, profiles, month, showTeam, act }: { view: StaffView; profiles: Profile[]; month: MonthKey; showTeam?: boolean; act?: Portal['act'] }) {
+  const [edit, setEdit] = useState<string | null>(null)
+  const editing = edit ? view.profiles.find((p) => p.person.id === edit) : null
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'finalScore', desc: true })
   const [query, setQuery] = useState('')
   const board = view.boards[month]
@@ -81,6 +87,11 @@ function DealerTable({ view, profiles, month, showTeam }: { view: StaffView; pro
                 <SortHead key={k} k={k} label={STAT_SHORT[k]!()} sort={sort} setSort={setSort} />
               ))}
               <SortHead k="lucky" label={t('Lucky')} sort={sort} setSort={setSort} />
+              {act && (
+                <th>
+                  <span className="sr-only">{t('Edit')}</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -111,12 +122,20 @@ function DealerTable({ view, profiles, month, showTeam }: { view: StaffView; pro
                   )
                 })}
                 <td>{lucky || '–'}</td>
+                {act && (
+                  <td>
+                    <button className="icon-btn" onClick={() => setEdit(p.person.id)} aria-label={`${t('Edit stats')}: ${p.person.name}`}>
+                      <Icon name="edit" size={16} />
+                    </button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
         {!rows.length && <Empty icon="search" title={t('No dealer matches')} />}
       </div>
+      {act && editing && <EditStatsModal view={view} profile={editing} month={month} act={act} onClose={() => setEdit(null)} />}
     </>
   )
 }
@@ -197,53 +216,69 @@ export function StudioOverview({ view, month, now }: { view: StaffView; month: M
     return { team: tm, members, avg: average(results, RESULT_KEYS).finalScore ?? null }
   })
   const sync = view.sync
-  const failing = sync ? Object.entries(sync.sheets).filter(([, s]) => s.problems.length).length + sync.problems.length : 0
-  const stale = !view.syncedAt || now - view.syncedAt > 3 * 60_000
+  const failing = sync ? Object.values(sync.sheets).filter((x) => x.problems.length).length + sync.problems.length : 0
+  const alerts = (view.alerts ?? []).filter((a) => !a.resolved).length
+  const unlinked = all.filter((p) => !p.person.sheetId).length
+  const urgent = view.announcements.filter((n) => n.priority === 'urgent')
+  const unread = urgent.length ? view.people.filter((p) => p.active && p.role === 'dealer' && noticeFor(urgent[0]!, p) && !urgent[0]!.readBy[p.id]).length : 0
+  const todo = [
+    alerts > 0 && { href: '#agents', icon: 'agent' as const, text: t('Messages from LSK'), n: alerts, tone: 'bad' },
+    failing > 0 && { href: '#sync', icon: 'sync' as const, text: t('Sheets that need a fix'), n: failing, tone: 'bad' },
+    unlinked > 0 && { href: '#sync', icon: 'plus' as const, text: t('Dealers with no sheet linked'), n: unlinked, tone: 'warn' },
+    unread > 0 && { href: '#notices', icon: 'megaphone' as const, text: t('Have not read the urgent notice'), n: unread, tone: 'warn' },
+  ].filter((x) => !!x)
   const oldest = [...view.months].reverse()
   return (
     <div className="page-grid">
       <div className="span-all">
         <Summary view={view} profiles={all} month={month} />
       </div>
-      <Card title={t('Average final score by team')} className="wide">
-        <TeamBars
-          rows={teams.map((row) => ({ label: row.team.name, value: row.avg, note: `${t('{n} dealers', { n: row.members.length })}, ${view.people.find((p) => p.id === row.team.managerId)?.name ?? t('no manager')}` }))}
-          format={(n) => n.toFixed(2)}
-          label={t('Average final score by team')}
-        />
-      </Card>
-      {view.role === 'om' ? (
-        <Card title={t('Sheet sync')} className="side" action={<a className="link" href="#sync">{t('Details')}</a>}>
-          <div className={`sync-state ${stale ? 'bad' : 'good'}`}>
-            <Icon name={stale ? 'alert' : 'sync'} size={22} />
-            <div>
-              <b>{stale ? t('Sync has paused') : t('Syncing every minute')}</b>
-              <small>{t('Last run {ago}', { ago: ago(view.syncedAt, now) })}</small>
-            </div>
-          </div>
-          <p className="muted small">{failing ? t('Sheets that need a fix: {n}. See the details.', { n: failing }) : t('Every linked sheet was read without problems.')}</p>
+      <div className="col-main">
+        <Card title={t('Average final score by team')}>
+          <TeamBars
+            rows={teams.map((row) => ({ label: row.team.name, value: row.avg, note: `${t('{n} dealers', { n: row.members.length })}, ${view.people.find((p) => p.id === row.team.managerId)?.name ?? t('no manager')}` }))}
+            format={(n) => n.toFixed(2)}
+            label={t('Average final score by team')}
+          />
         </Card>
-      ) : (
-        <Card title={t('Needs attention')} className="side">
+        <Card title={t('Studio trend')}>
+          <LineChart labels={oldest.map((m) => monthText(m, true))} series={[{ name: t('Studio average'), tone: 'top', values: avgTrend(all, view.months) }]} format={(n) => n.toFixed(2)} label={t('Studio average final score by month')} />
+        </Card>
+        <Card title={t('Dealers off target')} action={<a className="link" href="#dealers">{t('All dealers')}</a>}>
           <Attention view={view} profiles={all} month={month} />
         </Card>
-      )}
-      <Card title={t('Studio trend')} className="wide">
-        <LineChart labels={oldest.map((m) => monthText(m, true))} series={[{ name: t('Studio average'), tone: 'top', values: avgTrend(all, view.months) }]} format={(n) => n.toFixed(2)} label={t('Studio average final score by month')} />
-      </Card>
-      <Card title={t('Latest activity')} className="side">
-        <Feed events={view.feed.slice(0, 8)} now={now} names />
-      </Card>
-      {view.role === 'om' && (
-        <Card title={t('Needs attention')} className="span-all">
-          <Attention view={view} profiles={all} month={month} />
+      </div>
+      <div className="col-side">
+        <Card title={t('Google Sheets')} action={<a className="link" href="#sync">{t('Details')}</a>}>
+          <ReaderStrip view={view} now={now} />
         </Card>
-      )}
+        <Card title={t('To do')}>
+          {todo.length ? (
+            <ul className="todo">
+              {todo.map((x) => (
+                <li key={x.text}>
+                  <a href={x.href} className={x.tone}>
+                    <Icon name={x.icon} size={17} />
+                    <span>{x.text}</span>
+                    <b>{x.n}</b>
+                    <Icon name="chevron" size={15} />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty icon="check" title={t('Nothing is waiting for you')} />
+          )}
+        </Card>
+        <Card title={t('Latest changes')}>
+          <Feed events={view.feed.slice(0, 8)} now={now} names />
+        </Card>
+      </div>
     </div>
   )
 }
 
-export function Directory({ view, month }: { view: StaffView; month: MonthKey }) {
+export function Directory({ view, month, act }: { view: StaffView; month: MonthKey; act: Portal['act'] }) {
   const [team, setTeam] = useState('all')
   const profiles = useMemo(() => view.profiles.filter((p) => team === 'all' || p.person.teamId === team), [view.profiles, team])
   return (
@@ -260,7 +295,7 @@ export function Directory({ view, month }: { view: StaffView; month: MonthKey })
         </select>
       }
     >
-      <DealerTable view={view} profiles={profiles} month={month} showTeam />
+      <DealerTable view={view} profiles={profiles} month={month} showTeam act={view.role === 'om' ? act : undefined} />
     </Card>
   )
 }

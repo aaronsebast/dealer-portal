@@ -2,13 +2,15 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ActionError, applyAction, type Action } from '../shared/actions.ts'
+import { ActionError, applyAction, sheetIdFrom, type Action } from '../shared/actions.ts'
 import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
-import { ingest, makeAgents, watch, type SyncPayload } from '../shared/agents.ts'
+import { idle, ingest, makeAgents, watch, type SyncPayload } from '../shared/agents.ts'
 import { DEFAULT_SETTINGS } from '../shared/metrics.ts'
-import type { AccountInfo, Data, Person } from '../shared/types.ts'
-import { viewFor } from '../shared/views.ts'
+import type { AccountInfo, Data, Person, ReaderStatus } from '../shared/types.ts'
+import { evaluationsForDealer, viewFor } from '../shared/views.ts'
 import { checkPassword, hashPassword, makeLimiter, makeSessions, passwordProblem, safeEqual, SESSION_HOURS, tempPassword, type Account } from './auth.ts'
+import { type Google, GoogleError } from './google.ts'
+import { makeReader, type Reader } from './reader.ts'
 
 export interface Config {
   demo: boolean
@@ -22,6 +24,10 @@ export interface Config {
   /** First operations manager, used only when there is no data yet. */
   admin?: { id: string; name: string; password: string }
   staticDir?: string
+  /** Read-only access to the dealers' Google Sheets. Without it, the Apps Script can send them instead. */
+  google?: Google
+  /** Seconds between looks for changed sheets. */
+  readEvery?: number
   demoTickMs?: number
 }
 
@@ -45,6 +51,8 @@ export function emptyData(now: number): Data {
     feed: [],
     sync: { lastAt: null, sheets: {}, problems: [] },
     overrides: {},
+    evalEdits: {},
+    access: { all: [], people: {} },
     agents: makeAgents(),
     alerts: [],
     history: {},
@@ -124,6 +132,8 @@ export function createApp(config: Config) {
       for (const tab of Object.values(sheet.tabs ?? {})) {
         if (!Array.isArray(tab?.images)) continue
         tab.images = tab.images.slice(0, 12).flatMap((img) => {
+          // A photo the portal already keeps.
+          if (typeof img.src === 'string' && IMAGE_NAME.test(img.src.replace('/api/image/', ''))) return [{ src: img.src, caption: String(img.caption || '').slice(0, 140) }]
           const ext = IMAGE_TYPES[String(img.mime)]
           if (!ext || typeof img.data !== 'string') return []
           const bytes = Buffer.from(img.data, 'base64')
@@ -147,10 +157,19 @@ export function createApp(config: Config) {
   const streams = new Map<Response, string>()
   const write = (res: Response, id: string) => {
     const view = viewFor(store.data, id, accountInfo(id), store.data.people.find((p) => p.id === id)?.role === 'om' ? allAccounts() : undefined)
+    if (view && view.role === 'om' && 'people' in view) view.reader = readerStatus()
     if (view) return void res.write(`event: view\ndata: ${JSON.stringify(view)}\n\n`)
     res.write('event: signed-out\ndata: {}\n\n')
     res.end()
     streams.delete(res)
+  }
+  const readerStatus = (): ReaderStatus =>
+    reader ? { ...reader.status } : { mode: config.demo ? 'demo' : 'script', email: null, every: 60, lastLook: store.data.sync.lastAt, reading: 0, seen: 0, error: null }
+  /** Says "still live" without sending everyone's whole page again. */
+  const beat = () => {
+    const status = JSON.stringify({ at: store.data.sync.lastAt })
+    const full = JSON.stringify({ at: store.data.sync.lastAt, reader: readerStatus() })
+    streams.forEach((id, res) => res.write(`event: beat\ndata: ${store.data.people.find((p) => p.id === id)?.role === 'om' ? full : status}\n\n`))
   }
   const broadcast = () => streams.forEach((id, res) => write(res, id))
   /** Closes a person's open pages without a message. They reconnect, and a stale session is then refused. */
@@ -163,6 +182,31 @@ export function createApp(config: Config) {
   const changed = () => {
     save()
     broadcast()
+  }
+
+  // The background reader. It opens the dealers' sheets by itself and hands over what changed.
+  const reader: Reader | null =
+    config.google && !config.demo
+      ? makeReader({
+          google: config.google,
+          every: config.readEvery ?? 10,
+          data: () => store.data,
+          deliver: (payload) => take(payload),
+          failed: () => beat(),
+          alive: () => {
+            const before = JSON.stringify(store.data.alerts)
+            const c = ctx()
+            store.data = idle(store.data, c.now, c.id)
+            if (JSON.stringify(store.data.alerts) !== before) changed()
+            else beat()
+          },
+        })
+      : null
+  const take = (payload: SyncPayload) => {
+    keepImages(payload)
+    const c = ctx()
+    store.data = ingest(store.data, payload, c.now, c.id, today())
+    changed()
   }
 
   const app = express()
@@ -278,7 +322,7 @@ export function createApp(config: Config) {
     const name = req.params.name
     if (!me || !IMAGE_NAME.test(name)) return void res.status(404).end()
     const src = `/api/image/${name}`
-    const allowed = me.role !== 'dealer' || (store.data.evaluations[me.id] ?? []).some((e) => e.images.some((i) => i.src === src))
+    const allowed = me.role !== 'dealer' || evaluationsForDealer(store.data, me.id).some((e) => e.images.some((i) => i.src === src))
     const file = join(imageDir, name)
     if (!allowed || !existsSync(file)) return void res.status(404).end()
     res.set('Cache-Control', 'private, max-age=86400').sendFile(file)
@@ -293,6 +337,42 @@ export function createApp(config: Config) {
     streams.set(res, me.id)
     req.on('close', () => streams.delete(res))
     write(res, me.id)
+  })
+
+  // Managers can open a dealer's portal exactly as that dealer sees it. Nothing can be changed from there.
+  app.get('/api/view/:id', (req, res) => {
+    const me = who(req)
+    const dealer = store.data.people.find((p) => p.id === req.params.id && p.role === 'dealer')
+    if (!me || me.role === 'dealer' || store.accounts[me.id]?.mustChange || !dealer) return void res.status(404).json({ error: 'Not found' })
+    const view = viewFor(store.data, dealer.id, { mustChange: false, lastLogin: null })
+    if (!view) return void res.status(404).json({ error: 'This account is turned off, so there is nothing to show.' })
+    res.json(view)
+  })
+
+  // Operations managers: read now, test a sheet, or find sheets that nobody is linked to.
+  app.post('/api/sheets/:what', express.json({ limit: '4kb' }), async (req, res) => {
+    const me = who(req)
+    if (!me || me.role !== 'om' || store.accounts[me.id]?.mustChange) return void res.status(403).json({ error: 'Only operations managers can do that.' })
+    if (!reader) return void res.status(400).json({ error: config.demo ? 'The demo does not open real sheets.' : 'The Google reader is not set up on this server yet.' })
+    const body = (req.body ?? {}) as { link?: string; dealerId?: string }
+    try {
+      if (req.params.what === 'check') {
+        const id = sheetIdFrom(body.link)
+        if (!id) return void res.status(400).json({ error: 'Paste the link of a Google Sheet.' })
+        return void res.json({ found: await reader.check(id) })
+      }
+      if (req.params.what === 'discover') return void res.json(await reader.discover())
+      if (req.params.what === 'read') {
+        const sheetId = body.dealerId ? store.data.people.find((p) => p.id === body.dealerId)?.sheetId : undefined
+        if (body.dealerId && !sheetId) return void res.status(400).json({ error: 'This dealer has no sheet linked yet.' })
+        await reader.refresh(sheetId ?? undefined)
+        return void res.json({ ok: true })
+      }
+      res.status(404).json({ error: 'Not found' })
+    } catch (e) {
+      if (e instanceof ActionError || e instanceof GoogleError) return void res.status(400).json({ error: e.message })
+      throw e
+    }
   })
 
   app.post('/api/action', express.json({ limit: '3mb' }), (req, res) => {
@@ -334,6 +414,8 @@ export function createApp(config: Config) {
         drop(signOut)
       }
       changed()
+      // A new sheet link is read straight away instead of waiting for the next look.
+      if (action.type === 'person.create' || action.type === 'person.update' || action.type === 'settings.update') void reader?.look()
       res.json({ ok: true, password })
     } catch (e) {
       if (e instanceof ActionError) return void res.status(400).json({ error: e.message })
@@ -359,10 +441,7 @@ export function createApp(config: Config) {
     for (const s of payload.sheets ?? []) {
       if (typeof s?.sheetId !== 'string' || ((typeof s.tabs !== 'object' || !s.tabs) && typeof s.error !== 'string')) return void res.status(400).json({ error: 'A sheet in the payload is malformed.' })
     }
-    keepImages(payload)
-    const c = ctx()
-    store.data = ingest(store.data, payload, c.now, c.id, today())
-    changed()
+    take(payload)
     const problems = Object.entries(store.data.sync.sheets).filter(([, s]) => s.problems.length).length + store.data.sync.problems.length
     res.json({ ok: true, read: payload.sheets?.length ?? 0, problems })
   })
@@ -406,9 +485,12 @@ export function createApp(config: Config) {
     )
   }
 
+  reader?.start()
+
   return {
     app,
     close() {
+      reader?.stop()
       timers.forEach(clearInterval)
       streams.forEach((_, res) => res.end())
       saveNow()

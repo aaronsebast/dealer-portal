@@ -233,6 +233,8 @@ export function demoData(now: number): Data {
     evaluations,
     lucky,
     overrides: {},
+    evalEdits: {},
+    access: { all: [], people: {} },
     settings: DEFAULT_SETTINGS,
     announcements: notices,
     audit,
@@ -260,7 +262,7 @@ export function demoData(now: number): Data {
     data.history[day] = snap
   }
   for (let i = 0; i < 18; i++) data = demoTick(data, now - (18 - i) * 9 * 60_000, i, seeded(i + 7))
-  return data
+  return { ...data, sync: { ...data.sync, lastAt: now - 4000 } }
 }
 
 let counter = 0

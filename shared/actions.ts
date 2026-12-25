@@ -1,6 +1,6 @@
 import { addFeed, luckyEvent, watch } from './agents.ts'
 import { METRICS, RESULT_KEYS, TARGET_KEYS } from './metrics.ts'
-import type { Announcement, Data, FeedEvent, Person, ResultKey, Role, Settings, Team } from './types.ts'
+import type { Announcement, Data, EvalEdit, FeedEvent, PageKey, Person, ResultKey, Role, Settings, Team } from './types.ts'
 
 export type Action =
   | { type: 'lucky.add'; dealerId: string; points: number; reason: string; date: string }
@@ -11,6 +11,9 @@ export type Action =
   | { type: 'notice.read'; id: string }
   | { type: 'stats.edit'; dealerId: string; month: string; values: Partial<Record<ResultKey, number | null>> }
   | { type: 'stats.clear'; dealerId: string; month: string }
+  | { type: 'evaluation.edit'; dealerId: string; month: string; edit: EvalEdit }
+  | { type: 'evaluation.clear'; dealerId: string; month: string }
+  | { type: 'access.set'; dealerId: string | null; hidden: PageKey[] }
   | { type: 'person.create'; person: Omit<Person, 'active'> }
   | { type: 'person.update'; person: Person }
   | { type: 'person.reset'; id: string }
@@ -48,6 +51,8 @@ const text = (value: unknown, label: string, min: number, max: number) => {
   if (t.length > max) fail(`${label} must be ${max} characters or fewer.`)
   return t
 }
+
+export const PAGE_NAMES: Record<PageKey, string> = { ranking: 'Ranking', topStats: 'Top 10 numbers', evaluations: 'Evaluations', lucky: 'Lucky points' }
 
 export const ROLE_NAMES: Record<Role, string> = { dealer: 'Dealer', tm: 'Team manager', om: 'Operations manager' }
 
@@ -129,11 +134,24 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const per = Number(s.luckyPerMistake)
       if (!Number.isInteger(per) || per < 1 || per > 1000) fail('Lucky points per mistake must be a whole number from 1 to 1000.')
       if (per !== data.settings.luckyPerMistake) changes.push(`lucky points per mistake ${data.settings.luckyPerMistake} to ${per}`)
+      const forDealers = changes.length > 0
+      const column = s.mistakesColumn === 'totalMistakes' ? 'totalMistakes' : 'mistakes'
+      const newColumn = column !== (data.settings.mistakesColumn ?? 'mistakes')
+      if (newColumn) changes.push(`mistakes are now read from the "${column === 'mistakes' ? 'Mistakes' : 'Total Mistakes'}" column`)
+      const luckySheetId = sheetIdFrom(s.luckySheetId)
+      const newLucky = luckySheetId !== (data.settings.luckySheetId ?? null)
+      if (newLucky) changes.push(luckySheetId ? 'the lucky points sheet' : 'lucky points sheet removed')
       if (!changes.length) fail('Nothing changed.')
       const summary = changes.join(', ')
-      return done({ ...data, settings: { targets, luckyPerMistake: per } }, `Changed ${summary}`, [
-        feed({ dealerId: null, name: actor.name, kind: 'rules', tone: 'neutral', text: `Rules updated: ${summary}` }),
-      ])
+      let sync = data.sync
+      // A new column means every sheet has to be read again.
+      if (newColumn) sync = { ...sync, sheets: Object.fromEntries(Object.entries(sync.sheets).map(([k, v]) => [k, { ...v, modified: null }])) }
+      if (newLucky) sync = { ...sync, luckyModified: null }
+      return done(
+        { ...data, sync, settings: { targets, luckyPerMistake: per, mistakesColumn: column, luckySheetId } },
+        `Changed ${summary}`,
+        forDealers ? [feed({ dealerId: null, name: actor.name, kind: 'rules', tone: 'neutral', text: 'The rules or targets were updated' })] : [],
+      )
     }
     case 'notice.create': {
       const audience = action.audience === 'all' || action.audience === 'people' ? action.audience : action.audience
@@ -196,7 +214,7 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       mine[action.month] = { ...(mine[action.month] ?? {}), ...values }
       const list = Object.keys(values).map((k) => METRICS[k as ResultKey].label.toLowerCase()).join(', ')
       return done({ ...data, overrides: { ...data.overrides, [dealer!.id]: mine } }, `Edited ${list} for ${dealer!.name} (${dealer!.id}), ${action.month}`, [
-        feed({ dealerId: dealer!.id, name: dealer!.name, kind: 'stat', tone: 'neutral', text: `Stats for ${action.month} edited by ${actor.name}` }),
+        feed({ dealerId: dealer!.id, name: dealer!.name, kind: 'stat', tone: 'neutral', text: 'Numbers updated by a manager' }),
       ])
     }
     case 'stats.clear': {
@@ -205,6 +223,54 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const mine = { ...data.overrides[dealer!.id] }
       delete mine[action.month]
       return done({ ...data, overrides: { ...data.overrides, [dealer!.id]: mine } }, `Removed manual edits for ${dealer!.name} (${dealer!.id}), ${action.month}. The sheet's numbers show again.`)
+    }
+    case 'evaluation.edit': {
+      const dealer = data.people.find((p) => p.id === action.dealerId && p.role === 'dealer')
+      if (!dealer) fail('Choose a dealer.')
+      if (!MONTH.test(action.month)) fail('Choose a month.')
+      const e = action.edit ?? {}
+      const edit: EvalEdit = {}
+      if (e.score !== undefined) {
+        if (e.score !== null && !(Number.isFinite(Number(e.score)) && Number(e.score) >= 0 && Number(e.score) <= 100)) fail('Evaluation must be between 0 and 100.')
+        edit.score = e.score === null ? null : Number(e.score)
+      }
+      if (e.comment !== undefined) {
+        if (typeof e.comment !== 'string' || e.comment.length > 6000) fail('The comment must be 6000 characters or fewer.')
+        edit.comment = e.comment.trim()
+      }
+      if (e.items && typeof e.items === 'object') {
+        const items = Object.entries(e.items).filter(([k, v]) => k.length <= 300 && typeof v === 'boolean').slice(0, 200)
+        if (items.length) edit.items = Object.fromEntries(items)
+      }
+      if (Array.isArray(e.hiddenPhotos)) {
+        const photos = e.hiddenPhotos.filter((x) => typeof x === 'string' && x.length < 20_000).slice(0, 24)
+        if (photos.length) edit.hiddenPhotos = photos
+      }
+      if (e.hidden) edit.hidden = true
+      if (!Object.keys(edit).length) fail('Nothing changed.')
+      const mine = { ...(data.evalEdits[dealer!.id] ?? {}), [action.month]: edit }
+      return done({ ...data, evalEdits: { ...data.evalEdits, [dealer!.id]: mine } }, `Edited the evaluation of ${dealer!.name} (${dealer!.id}), ${action.month}${edit.hidden ? ', and hid it from the dealer' : ''}`, edit.hidden ? [] : [
+        feed({ dealerId: dealer!.id, name: dealer!.name, kind: 'stat', metric: undefined, tone: 'neutral', text: 'Evaluation updated by a manager' }),
+      ])
+    }
+    case 'evaluation.clear': {
+      const dealer = data.people.find((p) => p.id === action.dealerId)
+      if (!dealer || !data.evalEdits[dealer.id]?.[action.month]) fail('There are no manual edits for that month.')
+      const mine = { ...data.evalEdits[dealer!.id] }
+      delete mine[action.month]
+      return done({ ...data, evalEdits: { ...data.evalEdits, [dealer!.id]: mine } }, `Removed manual edits to the evaluation of ${dealer!.name} (${dealer!.id}), ${action.month}`)
+    }
+    case 'access.set': {
+      const keys = Object.keys(PAGE_NAMES) as PageKey[]
+      const hidden = keys.filter((k) => Array.isArray(action.hidden) && action.hidden.includes(k))
+      const list = hidden.length ? hidden.map((k) => PAGE_NAMES[k].toLowerCase()).join(', ') : 'nothing'
+      if (action.dealerId === null) return done({ ...data, access: { ...data.access, all: hidden } }, `Set what dealers cannot see: ${list}`)
+      const dealer = data.people.find((p) => p.id === action.dealerId && p.role === 'dealer')
+      if (!dealer) fail('Choose a dealer.')
+      const people = { ...data.access.people }
+      if (hidden.length) people[dealer!.id] = hidden
+      else delete people[dealer!.id]
+      return done({ ...data, access: { ...data.access, people } }, `Set what ${dealer!.name} (${dealer!.id}) cannot see: ${list}`)
     }
     case 'person.create': {
       const p = { ...checkPerson(data, action.person, true), active: true }
@@ -249,6 +315,8 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
           results: strip(data.results),
           evaluations: strip(data.evaluations),
           overrides: strip(data.overrides),
+          evalEdits: strip(data.evalEdits),
+          access: { ...data.access, people: strip(data.access.people) },
           lucky: data.lucky.filter((e) => e.dealerId !== p!.id),
           sync: { ...data.sync, sheets: strip(data.sync.sheets) },
         },

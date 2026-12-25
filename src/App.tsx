@@ -1,13 +1,15 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FeedEvent, LockedView, MonthKey, ResultKey, StaffView, View } from '../shared/types.ts'
+import type { DealerView, FeedEvent, LockedView, MonthKey, PageKey, ResultKey, StaffView, View } from '../shared/types.ts'
 import { month as monthText, t, useLang } from './i18n.ts'
 import { rowFor } from './insights.ts'
-import { Account, Activity, LuckyAdmin, People, Rules, SyncPage } from './pages/Admin.tsx'
-import { AgentsPage, EditStatsModal, NoticesPage, ReportsPage } from './pages/Control.tsx'
+import { Account, Activity, LuckyAdmin, People, Rules } from './pages/Admin.tsx'
+import { AgentsPage, NoticesPage, ReportsPage } from './pages/Control.tsx'
+import { DealerControl } from './pages/DealerControl.tsx'
 import { DealerHome, DealerProfile, Evaluations, LuckyPage, StatPage } from './pages/Dealer.tsx'
 import { ChangePassword, Login } from './pages/Login.tsx'
 import { Ranking } from './pages/Ranking.tsx'
+import { SheetsPage } from './pages/Sheets.tsx'
 import { Directory, StudioOverview, TeamOverview } from './pages/Staff.tsx'
 import { usePortal, type Portal } from './portal.ts'
 import { useTheme } from './theme.ts'
@@ -92,7 +94,7 @@ const NAV: Record<View['role'], { group: (() => string) | null; id: string; item
       id: 'system',
       items: [
         { route: 'agents', label: () => t('Agents'), icon: 'agent', badge: 'alerts' },
-        { route: 'sync', label: () => t('Sheet sync'), icon: 'sync', badge: 'sync' },
+        { route: 'sync', label: () => t('Google Sheets'), icon: 'sync', badge: 'sync' },
         { route: 'activity', label: () => t('Activity log'), icon: 'history' },
       ],
     },
@@ -100,7 +102,11 @@ const NAV: Record<View['role'], { group: (() => string) | null; id: string; item
 }
 
 const ACCOUNT: NavItem = { route: 'account', label: () => t('Account'), icon: 'user' }
-const allItems = (role: View['role']) => [...NAV[role].flatMap((g) => g.items), ACCOUNT]
+/** Pages an operations manager can switch off, by address. */
+const NEEDS: Record<string, PageKey> = { ranking: 'ranking', evaluations: 'evaluations', lucky: 'lucky' }
+const navFor = (view: View) =>
+  NAV[view.role].map((g) => ({ ...g, items: g.items.filter((n) => view.role !== 'dealer' || !NEEDS[n.route] || !view.hidden.includes(NEEDS[n.route]!)) }))
+const allItems = (view: View) => [...navFor(view).flatMap((g) => g.items), ACCOUNT]
 const routeFromHash = () => decodeURIComponent(location.hash.slice(1)) || 'home'
 
 function useRoute() {
@@ -163,7 +169,7 @@ function Palette({ view, onClose }: { view: View; onClose: () => void }) {
   const [i, setI] = useState(0)
   useEffect(() => ref.current?.showModal(), [])
   const items = useMemo(() => {
-    const pages = allItems(view.role).map((n) => ({ key: n.route, label: n.label(), hint: t('Page'), icon: n.icon, href: `#${n.route}` }))
+    const pages = allItems(view).map((n) => ({ key: n.route, label: n.label(), hint: t('Page'), icon: n.icon, href: `#${n.route}` }))
     const people =
       view.role === 'dealer'
         ? (view.boards[view.months[0] ?? '']?.rows ?? []).map((r) => ({ key: r.id, label: r.name, hint: t('Rank {n}', { n: r.rank }), icon: 'trophy' as IconName, href: '#ranking' }))
@@ -306,13 +312,12 @@ function NavGroup({ id, label, children }: { id: string; label: string | null; c
 
 const ROLE_LABEL: Record<View['role'], () => string> = { dealer: () => t('Dealer'), tm: () => t('Team manager'), om: () => t('Operations manager') }
 
-function Shell({ portal, view }: { portal: Portal; view: View }) {
+function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View; onViewAs?: (id: string) => void; onBack?: () => void }) {
   const route = useRoute()
   const now = useNow()
   const [theme, setTheme] = useTheme()
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
-  const [editing, setEditing] = useState(false)
   const [month, setMonth] = useState<MonthKey>(view.months[0] ?? '')
   useEffect(() => {
     if (!view.months.includes(month) && view.months[0]) setMonth(view.months[0])
@@ -338,7 +343,7 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
     alerts: staff?.alerts ? staff.alerts.filter((a) => !a.resolved).length : 0,
   }
 
-  const items = allItems(view.role)
+  const items = allItems(view)
   const dealerId = route.startsWith('dealer-') ? route.slice(7) : null
   const profile = dealerId && staff ? staff.profiles.find((p) => p.person.id === dealerId) : null
   const item = items.find((n) => n.route === route) ?? (dealerId ? { route, label: () => t('Dealers'), icon: 'users' as const, month: true } : items[0]!)
@@ -365,7 +370,7 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
             {me.rank <= 3 && <Medal rank={me.rank} size={18} delay={0.6} />}
             {t('Rank {rank} of {n} in {month}.', { rank: me.rank, n: board!.ranked, month: monthText(month) })}
           </span>
-        ) : (
+        ) : view.hidden.includes('ranking') ? null : (
           t('No final score yet for this month.')
         )}
       </>
@@ -390,21 +395,25 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
 
   let page: React.ReactNode
   if (dealerId) {
-    page = profile ? <DealerProfile view={staff!} profile={profile} month={month} now={now} onEdit={view.role === 'om' ? () => setEditing(true) : undefined} /> : <Empty icon="user" title={t('No dealer with that ID')} />
-  } else if (route === 'ranking') page = <Ranking view={view} month={month} />
+    page = profile ? (
+      <DealerProfile view={staff!} profile={profile} month={month} now={now}>
+        <DealerControl view={staff!} profile={profile} month={month} now={now} portal={portal} onViewAs={(id) => onViewAs?.(id)} />
+      </DealerProfile>
+    ) : <Empty icon="user" title={t('No dealer with that ID')} />
+  } else if (route === 'ranking' && !view.hidden.includes('ranking')) page = <Ranking view={view} month={month} />
   else if (route === 'notices') page = <NoticesPage view={view} act={portal.act} now={now} />
   else if (route === 'account') page = <Account view={view} portal={portal} theme={theme} setTheme={setTheme} />
   else if (view.role === 'dealer') {
     const stat = route.startsWith('stat-') ? (route.slice(5) as ResultKey) : null
     if (stat && STAT_ROUTES.some((s) => s.k === stat)) page = <StatPage view={view} k={stat} month={month} />
-    else if (route === 'evaluations') page = <Evaluations profile={view.profile} initial={month} />
-    else if (route === 'lucky') page = <LuckyPage view={view} month={month} />
+    else if (route === 'evaluations' && !view.hidden.includes('evaluations')) page = <Evaluations profile={view.profile} initial={month} />
+    else if (route === 'lucky' && !view.hidden.includes('lucky')) page = <LuckyPage view={view} month={month} />
     else page = <DealerHome view={view} month={month} now={now} act={portal.act} />
-  } else if (route === 'dealers') page = <Directory view={staff!} month={month} />
+  } else if (route === 'dealers') page = <Directory view={staff!} month={month} act={portal.act} />
   else if (view.role === 'om' && route === 'lucky') page = <LuckyAdmin view={staff!} act={portal.act} month={month} />
   else if (view.role === 'om' && route === 'people') page = <People view={staff!} act={portal.act} now={now} />
   else if (view.role === 'om' && route === 'rules') page = <Rules view={staff!} act={portal.act} />
-  else if (view.role === 'om' && route === 'sync') page = <SyncPage view={staff!} now={now} />
+  else if (view.role === 'om' && route === 'sync') page = <SheetsPage view={staff!} portal={portal} now={now} />
   else if (view.role === 'om' && route === 'activity') page = <Activity view={staff!} now={now} />
   else if (view.role === 'om' && route === 'agents') page = <AgentsPage view={staff!} act={portal.act} now={now} />
   else if (view.role === 'om' && route === 'reports') page = <ReportsPage view={staff!} month={month} />
@@ -438,17 +447,17 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
           </button>
         </div>
         <nav>
-          {NAV[view.role].map((g) => (
+          {navFor(view).map((g) => (
             <NavGroup key={g.id} id={`${view.role}-${g.id}`} label={g.group ? g.group() : null}>
               {g.items.map(navLink)}
             </NavGroup>
           ))}
         </nav>
         <div className="side-bottom">
-          {navLink(ACCOUNT)}
-          <button className="side-out" onClick={portal.signOut}>
+          {!onBack && navLink(ACCOUNT)}
+          <button className="side-out" onClick={onBack ?? portal.signOut}>
             <Icon name="logout" size={18} />
-            <span>{portal.config.demo ? t('Switch demo account') : t('Sign out')}</span>
+            <span>{onBack ? t('Back to managing') : portal.config.demo ? t('Switch demo account') : t('Sign out')}</span>
           </button>
         </div>
       </aside>
@@ -479,7 +488,7 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
             <button className="icon-btn" onClick={() => setTheme(document.documentElement.dataset.mode === 'dark' ? 'light' : 'dark')} aria-label={t('Switch between light and dark')}>
               <Icon name={document.documentElement.dataset.mode === 'dark' ? 'sun' : 'moon'} />
             </button>
-            <a className="user-chip" href="#account" aria-label={t('Your account')}>
+            <a className="user-chip" href={onBack ? undefined : '#account'} aria-label={t('Your account')}>
               <Avatar name={view.me.name} size={34} me />
               <span>
                 <b>{view.me.name}</b>
@@ -488,10 +497,21 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
             </a>
           </div>
         </header>
-        {view.sample && (
+        {onBack && (
+          <div className="viewing" role="status">
+            <Icon name="eye" size={17} />
+            <p>
+              <b>{t('You are looking at {name}’s portal.', { name: view.me.name })}</b> <span>{t('This is exactly what they see.')}</span>
+            </p>
+            <button className="btn secondary" onClick={onBack}>
+              <span>{t('Back to managing')}</span>
+            </button>
+          </div>
+        )}
+        {view.sample && !onBack && (
           <p className="sample">
             <Icon name="alert" size={15} />
-            {t('Demo with made-up people and numbers. It updates every few seconds; real sheets update every minute.')}
+            {t('Demo with made-up people and numbers.')}
           </p>
         )}
         <main className="content" id="content" tabIndex={-1}>
@@ -536,14 +556,13 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
             </div>
           </div>
           <AnimatePresence mode="wait">
-            <motion.div key={route + month} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+            <motion.div key={item.month ? route + month : route} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
               {page}
             </motion.div>
           </AnimatePresence>
         </main>
       </div>
       {palette && <Palette view={view} onClose={() => setPalette(false)} />}
-      {editing && profile && staff && <EditStatsModal view={staff} profile={profile} month={month} act={portal.act} onClose={() => setEditing(false)} />}
     </div>
   )
 }
@@ -559,6 +578,30 @@ function Root() {
     const timer = setTimeout(() => setIntro(false), logo ? 1700 : 1300)
     return () => clearTimeout(timer)
   }, [logo])
+  // A manager looking at a dealer's portal. It follows every live change, like the dealer's own page.
+  const toast = useToast()
+  const [as, setAs] = useState<string | null>(null)
+  const [asView, setAsView] = useState<DealerView | null>(null)
+  const stamp = view && 'updatedAt' in view ? view.updatedAt : 0
+  const back = (id: string) => {
+    setAs(null)
+    setAsView(null)
+    location.hash = `dealer-${id}`
+  }
+  useEffect(() => {
+    if (!as || !stamp) return
+    let gone = false
+    void portal.viewAs(as).then((r) => {
+      if (gone) return
+      if (r.view) return setAsView(r.view)
+      toast({ title: t(r.error ?? 'Not found'), tone: 'bad' })
+      back(as)
+    })
+    return () => {
+      gone = true
+    }
+  }, [as, stamp])
+
   const locked = view && 'mustChange' in view && view.mustChange ? (view as LockedView) : null
   const ready = useMemo(() => (view && !locked ? (view as View) : null), [view, locked])
   useEffect(() => {
@@ -568,8 +611,17 @@ function Root() {
   if (intro || status === 'loading') return <Loading name={portal.config.brand.name} logo={logo} />
   if (!view) return status === 'reconnecting' ? <Loading name={portal.config.brand.name} logo={logo} note={t('Reconnecting…')} /> : <Login key={lang} portal={portal} />
   if (locked) return <ChangePassword key={lang} portal={portal} name={locked.me.name} forced />
+  if (as && asView && ready!.role !== 'dealer') {
+    const lookOnly: Portal = { ...portal, act: async () => (toast({ title: t('You are only looking. Go back to make changes.'), tone: 'neutral' }), {}) }
+    return <Shell key={`as-${as}-${lang}`} portal={lookOnly} view={asView} onBack={() => back(as)} />
+  }
   // Changing language redraws every screen in the new language.
-  return <Shell key={`${ready!.me.id}-${lang}`} portal={portal} view={ready!} />
+  return <Shell key={`${ready!.me.id}-${lang}`} portal={portal} view={ready!}
+      onViewAs={(id) => {
+        location.hash = 'home'
+        setAs(id)
+      }}
+    />
 }
 
 export function App() {

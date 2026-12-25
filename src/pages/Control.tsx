@@ -4,7 +4,7 @@ import type { Action } from '../../shared/actions.ts'
 import { AGENT_IDS, AGENT_INFO } from '../../shared/agents.ts'
 import { luckyFor, show } from '../../shared/metrics.ts'
 import type { AgentId, Alert, MonthKey, Profile, ResultKey, StaffView, View } from '../../shared/types.ts'
-import { ago, dateText, month as monthText, STAT, STAT_SHORT, t, timeText } from '../i18n.ts'
+import { ago, plural, dateText, month as monthText, STAT, STAT_SHORT, t, timeText } from '../i18n.ts'
 import { LogoPlate } from '../ui/Brand.tsx'
 import { Notices } from '../ui/blocks.tsx'
 import { Icon, type IconName } from '../ui/icons.tsx'
@@ -12,7 +12,7 @@ import { Button, Card, Empty, Field, Modal, Pill, Segmented, useToast } from '..
 
 type Act = (a: Action) => Promise<{ error?: string; password?: string }>
 
-function useRun(act: Act) {
+export function useRun(act: Act) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -31,7 +31,7 @@ function useRun(act: Act) {
   return { run, busy, error }
 }
 
-function ErrorLine({ error }: { error: string | null }) {
+export function ErrorLine({ error }: { error: string | null }) {
   return error ? (
     <p className="form-error" role="alert">
       <Icon name="alert" size={16} />
@@ -227,7 +227,7 @@ export function AgentsPage({ view, act, now }: { view: StaffView; act: Act; now:
         </span>
         <div>
           <p className="hero-label">{t('LSK supervisor')}</p>
-          <h2>{open.length ? t('{n} open messages for admins', { n: open.length }) : t('Everything checks out')}</h2>
+          <h2>{open.length ? plural(open.length, { en: ['{n} open message', '{n} open messages'], lv: ['{n} atvērts ziņojums', '{n} atvērti ziņojumi'], ru: ['{n} открытое сообщение', '{n} открытых сообщения', '{n} открытых сообщений'] }) : t('Everything checks out')}</h2>
           <p>{t('Each agent reads one thing from the sheets on every sync. LSK reads the sheets a second way, compares, watches for delays and keeps the ranking right.')}</p>
           <small>
             {t('Last check {ago}', { ago: ago(lsk.lastRun, now) })}
@@ -300,7 +300,7 @@ export function AgentsPage({ view, act, now }: { view: StaffView; act: Act; now:
         {closed.length > 0 && (
           <>
             <button className="link older" onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>
-              {showOld ? t('Hide closed messages') : t('Show {n} closed messages', { n: closed.length })}
+              {showOld ? t('Hide closed messages') : t('Show closed messages ({n})', { n: closed.length })}
             </button>
             {showOld && (
               <ul className="alerts">
@@ -328,10 +328,18 @@ function weekOf(day: string) {
 }
 
 function csv(rows: (string | number | null)[][]) {
-  return rows.map((r) => r.map((c) => (c === null ? '' : /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(',')).join('\n')
+  return rows.map((r) => r.map((v) => (typeof v === 'string' && /^[=+\-@\t]/.test(v) ? `'${v}` : v)).map((c) => (c === null ? '' : /[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(',')).join('\n')
 }
 
-function download(name: string, text: string) {
+interface Host {
+  use?: (name: 'downloads') => Promise<{ save: (file: { filename: string; data: string }) => Promise<unknown> } | null>
+}
+
+async function download(name: string, text: string) {
+  // Inside Claude's preview a page may only save files through the viewer.
+  const host = (window as { claude?: Host }).claude
+  const viewer = host?.use ? await host.use('downloads').catch(() => null) : null
+  if (viewer) return void viewer.save({ filename: name, data: `\uFEFF${text}` }).catch(() => {})
   const url = URL.createObjectURL(new Blob([`\uFEFF${text}`], { type: 'text/csv;charset=utf-8' }))
   const a = document.createElement('a')
   a.href = url
@@ -385,7 +393,7 @@ export function ReportsPage({ view, month }: { view: StaffView; month: MonthKey 
   const save = () => {
     const head = [t('Dealer'), 'ID', t('Team'), ...keys.map(label), period === 'month' ? t('Change since last month') : t('Change this week')]
     const body = sorted.map((r) => [r.name, r.id, r.team, ...keys.map((k) => (r.values[k] === null || r.values[k] === undefined ? null : k === 'wheel' ? Math.round(r.values[k]! * 1000) / 10 : r.values[k]!)), r.change === null ? null : Math.round(r.change * 100) / 100])
-    download(`dealer-report-${period === 'month' ? pickMonth : `week-${week}`}${team === 'all' ? '' : `-${team}`}.csv`, csv([head, ...body]))
+    void download(`dealer-report-${period === 'month' ? pickMonth : `week-${week}`}${team === 'all' ? '' : `-${team}`}.csv`, csv([head, ...body]))
   }
   return (
     <div className="stack-page">

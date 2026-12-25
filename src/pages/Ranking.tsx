@@ -67,7 +67,7 @@ export function Ranking({ view, month }: { view: View; month: MonthKey }) {
   const rows = staff ? board.rows.filter((r) => (team === 'all' || r.teamName === teamName) && r.name.toLowerCase().includes(query.trim().toLowerCase())) : board.rows.filter((r) => r.rank <= 10)
   const extra = mine && !rows.some((r) => r.id === mine.id) ? mine : null
   // A dealer can open anyone in the top 10, but not other places outside it.
-  const canOpen = (r: BoardRow) => staff || r.rank <= 10 || r.id === meId
+  const canOpen = (r: BoardRow) => staff || r.id === meId || (r.rank <= 10 && !view.hidden.includes('topStats'))
   const line = (r: BoardRow, k: number) => (
     <motion.li key={r.id} layout="position" className={`${r.id === meId ? 'me' : ''} r${r.rank}`} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: Math.min(k, 12) * 0.035, duration: 0.4 }}>
       <button onClick={() => canOpen(r) && setPick(r)} aria-label={t('{name}, rank {rank}. See their stats', { name: r.name, rank: r.rank })}>
@@ -94,7 +94,7 @@ export function Ranking({ view, month }: { view: View; month: MonthKey }) {
   )
   return (
     <div className="ranking">
-      <Podium rows={board.rows} meId={meId} onPick={setPick} />
+      <Podium rows={board.rows} meId={meId} onPick={(r) => canOpen(r) && setPick(r)} />
       <Card
         title={staff ? t('All {n} ranked dealers', { n: board.ranked }) : t('Top 10 for {month}', { month: monthText(month) })}
         action={

@@ -5,6 +5,7 @@ import type { Person, Role, Settings, StaffView, Team, View } from '../../shared
 import type { Portal } from '../portal.ts'
 import type { ThemePref } from '../theme.ts'
 import { BrandCard } from './Control.tsx'
+import { AccessCard } from './DealerControl.tsx'
 import { getLang, LANGS, t, useLang } from '../i18n.ts'
 import { Icon } from '../ui/icons.tsx'
 import { ago, Avatar, Button, Card, copyText, dateText, Empty, Field, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
@@ -97,7 +98,7 @@ interface PersonForm {
   active: boolean
 }
 
-function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act; person: Person | null; onClose: () => void }) {
+export function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act; person: Person | null; onClose: () => void }) {
   const { run, busy, error } = useRun(act)
   const [form, setForm] = useState<PersonForm>(
     person
@@ -112,15 +113,15 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
     e.preventDefault()
     const body = { id: form.id, name: form.name, role: form.role, teamId: form.role === 'om' ? null : form.teamId || null, sheetId: form.role === 'dealer' ? form.sheet : null }
     if (person) {
-      if (await run({ type: 'person.update', person: { ...body, active: form.active } }, `Saved ${form.name}`)) onClose()
+      if (await run({ type: 'person.update', person: { ...body, active: form.active } }, t('Saved'))) onClose()
     } else {
-      const res = await run({ type: 'person.create', person: body }, `Added ${form.name}`)
+      const res = await run({ type: 'person.create', person: body }, t('Added {name}', { name: form.name }))
       if (res?.password) setSecret(res.password)
       else if (res) onClose()
     }
   }
   return (
-    <Modal title={person ? `Edit ${person.name}` : 'Add a person'} onClose={onClose}>
+    <Modal title={person ? `${t('Edit')}: ${person.name}` : t('Add person')} onClose={onClose}>
       <form onSubmit={save} className="form-grid">
         <Field label={t('ID')} hint={t('As on their sheet, like GP-27')}>
           {(id) => <input id={id} value={form.id} onChange={(e) => set({ id: e.target.value })} disabled={!!person} required autoCapitalize="characters" spellCheck={false} />}
@@ -153,7 +154,7 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
         )}
         {form.role === 'dealer' && (
           <div className="full">
-            <Field label={t('Google Sheet link')} hint={t('Paste the address of this dealer’s own sheet. The sync reads it every minute.')}>
+            <Field label={t('Google Sheet link')} hint={t('Paste the address of this dealer’s own sheet. The portal reads it by itself.')}>
               {(id) => <input id={id} value={form.sheet} onChange={(e) => set({ sheet: e.target.value })} placeholder={t('https://docs.google.com/spreadsheets/d/…')} inputMode="url" />}
             </Field>
           </div>
@@ -180,17 +181,17 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
             {t('Cancel')}
           </Button>
           <Button type="submit" busy={busy}>
-            {person ? 'Save changes' : 'Add person'}
+            {person ? t('Save') : t('Add person')}
           </Button>
         </div>
       </form>
       {confirmReset && person && (
         <Confirm
           title={t('Reset password?')}
-          text={`${person.name} is signed out everywhere and gets a new temporary password.`}
+          text={t('{name} is signed out everywhere and gets a new temporary password.', { name: person.name })}
           action={t('Reset password')}
           onYes={async () => {
-            const res = await run({ type: 'person.reset', id: person.id }, `Password reset for ${person.name}`)
+            const res = await run({ type: 'person.reset', id: person.id }, t('Password reset'))
             if (res?.password) setSecret(res.password)
           }}
           onClose={() => setConfirmReset(false)}
@@ -510,7 +511,7 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
 
 // Lucky points
 
-const REASONS = ['Extra shift', 'Covered a break at short notice', 'Took an emergency table', 'Stayed late to cover a table', 'Swapped shifts to help the schedule']
+export const REASONS = ['Extra shift', 'Covered a break at short notice', 'Took an emergency table', 'Stayed late to cover a table', 'Swapped shifts to help the schedule']
 
 export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; month: string }) {
   const { run, busy, error } = useRun(act)
@@ -537,7 +538,7 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
           onSubmit={async (e) => {
             e.preventDefault()
             const reason = form.reason === 'Other' ? form.other : form.reason
-            const ok = await run({ type: 'lucky.add', dealerId: form.dealerId, points: Number(form.points), reason, date: form.date }, `${form.points} lucky points added for ${nameOf(form.dealerId)}`)
+            const ok = await run({ type: 'lucky.add', dealerId: form.dealerId, points: Number(form.points), reason, date: form.date }, t('Lucky points added'))
             if (ok) setForm((f) => ({ ...f, dealerId: '', other: '' }))
           }}
         >
@@ -553,7 +554,7 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
               </select>
             )}
           </Field>
-          <Field label={t('Points')} hint={`${view.settings.luckyPerMistake} points clear one mistake. Use a minus number to correct.`}>
+          <Field label={t('Points')} hint={t('Use a minus to take points away.')}>
             {(id) => <input id={id} type="number" inputMode="numeric" min={-240} max={240} step={1} value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} required />}
           </Field>
           <Field label={t('Reason')}>
@@ -657,14 +658,12 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
   )
 }
 
-// Notices
-
 // Rules and targets
 
 export function Rules({ view, act }: { view: StaffView; act: Act }) {
   const { run, busy, error } = useRun(act)
   const s = view.settings
-  const [form, setForm] = useState({ bjPod: String(s.targets.bjPod.value), baPod: String(s.targets.baPod.value), wheel: String(Math.round(s.targets.wheel.value * 1000) / 10), per: String(s.luckyPerMistake) })
+  const [form, setForm] = useState({ bjPod: String(s.targets.bjPod.value), baPod: String(s.targets.baPod.value), wheel: String(Math.round(s.targets.wheel.value * 1000) / 10), per: String(s.luckyPerMistake), column: s.mistakesColumn ?? 'mistakes' })
   const settings = (): Settings => ({
     targets: {
       bjPod: { ...s.targets.bjPod, value: Number(form.bjPod) },
@@ -672,6 +671,8 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
       wheel: { ...s.targets.wheel, value: Math.round(Number(form.wheel) * 10) / 1000 },
     },
     luckyPerMistake: Number(form.per),
+    mistakesColumn: form.column,
+    luckySheetId: s.luckySheetId,
   })
   return (
     <div className="page-grid">
@@ -696,6 +697,14 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
             {(id) => <input id={id} type="number" step="1" min="1" max="1000" inputMode="numeric" value={form.per} onChange={(e) => setForm({ ...form, per: e.target.value })} required />}
           </Field>
           <div className="full">
+            <Field label={t('Column with every mistake')} hint={t('Which column of the Results tab counts every mistake, before lucky points take any away.')}>
+              {(id) => (
+                <select id={id} value={form.column} onChange={(e) => setForm({ ...form, column: e.target.value as 'mistakes' | 'totalMistakes' })}>
+                  <option value="mistakes">Mistakes</option>
+                  <option value="totalMistakes">Total Mistakes</option>
+                </select>
+              )}
+            </Field>
             <ErrorLine error={error} />
           </div>
           <div className="full form-actions">
@@ -707,6 +716,7 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
         </form>
       </Card>
       <div className="side stack-side">
+      {view.access && <AccessCard access={view.access} act={act} />}
       <BrandCard view={view} act={act} name={t('Company logo')} />
       <Card title={t('Where numbers come from')}>
         <ul className="plain-list">
@@ -716,102 +726,6 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
         </ul>
       </Card>
       </div>
-    </div>
-  )
-}
-
-// Sync
-
-export function SyncPage({ view, now }: { view: StaffView; now: number }) {
-  const sync = view.sync!
-  const dealers = view.people.filter((p) => p.role === 'dealer' && p.active)
-  const stale = !sync.lastAt || now - sync.lastAt > 3 * 60_000
-  const rows = dealers
-    .map((p) => ({ p, s: sync.sheets[p.id] }))
-    .sort((a, b) => (b.s?.problems.length ?? 0) - (a.s?.problems.length ?? 0) || Number(!a.p.sheetId) - Number(!b.p.sheetId) || a.p.name.localeCompare(b.p.name))
-  const origin = typeof location !== 'undefined' ? location.origin : ''
-  return (
-    <div className="page-grid">
-      <Card title={t('Status')} className="wide">
-        <div className={`sync-state big ${stale ? 'bad' : 'good'}`}>
-          <Icon name={stale ? 'alert' : 'sync'} size={28} />
-          <div>
-            <b>{stale ? 'The sync has not run for a while' : 'Syncing every minute'}</b>
-            <small>{t('Last run {ago}. Each run reads only the sheets that changed.', { ago: ago(sync.lastAt, now) })}</small>
-          </div>
-        </div>
-        {sync.problems.length > 0 && (
-          <ul className="problems">
-            {sync.problems.map((p) => (
-              <li key={p}>
-                <Icon name="alert" size={15} />
-                {p}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title={t('Set up')} className="side">
-        <ol className="steps">
-          <li>{t('Make one Google Sheet for the sync, owned by an account that can open every dealer sheet.')}</li>
-          <li>{t('Open Extensions, then Apps Script, and paste the script from the project’s google-sheet folder.')}</li>
-          <li>
-            {t('In Script Properties add PORTAL_URL and SYNC_TOKEN from the server settings.')} <code>{origin || 'https://…'}</code>
-          </li>
-          <li>{t('Run Set up once. It adds the Lucky points tab and the every-minute timer.')}</li>
-        </ol>
-      </Card>
-      <Card title={t('Dealer sheets ({a} of {b} linked)', { a: dealers.filter((d) => d.sheetId).length, b: dealers.length })} className="span-all">
-        <div className="scroll">
-          <table className="data">
-            <thead>
-              <tr>
-                <th className="left name">{t('Dealer')}</th>
-                <th className="left">{t('Sheet')}</th>
-                <th className="left">{t('Last read')}</th>
-                <th className="left">{t('Problems')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ p, s }) => (
-                <tr key={p.id}>
-                  <th scope="row" className="left name">
-                    <a className="person" href={`#dealer-${p.id}`}>
-                      <span>
-                        <b>{p.name}</b>
-                        <small>{p.id}</small>
-                      </span>
-                    </a>
-                  </th>
-                  <td className="left">
-                    {!p.sheetId ? (
-                      <Pill tone="warn">{t('Not linked')}</Pill>
-                    ) : view.sample ? (
-                      <Pill tone="good" icon="check">{t('Linked')}</Pill>
-                    ) : (
-                      <a className="link" href={`https://docs.google.com/spreadsheets/d/${p.sheetId}/edit`} target="_blank" rel="noreferrer noopener">
-                        {t('Open sheet')}{' '}<Icon name="external" size={13} />
-                      </a>
-                    )}
-                  </td>
-                  <td className="left muted">{s?.at ? ago(s.at, now) : 'Not yet'}</td>
-                  <td className="left">
-                    {s?.problems.length ? (
-                      <ul className="problems inline">
-                        {s.problems.map((x) => (
-                          <li key={x}>{x}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span className="muted">{t('None')}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
     </div>
   )
 }

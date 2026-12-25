@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionError, applyAction, type Action } from '../shared/actions.ts'
 import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
-import type { LockedView, Role, View } from '../shared/types.ts'
+import type { Data, DealerView, FoundSheet, LockedView, ReaderStatus, Role, View } from '../shared/types.ts'
 import { viewFor } from '../shared/views.ts'
 
 export type Status = 'loading' | 'signed-out' | 'live' | 'reconnecting'
@@ -23,6 +23,16 @@ export interface Portal {
   signOut: () => void
   act: (action: Action) => Promise<{ error?: string; password?: string }>
   changePassword: (current: string, next: string) => Promise<string | null>
+  /** A dealer's portal exactly as that dealer sees it. Managers only. */
+  viewAs: (dealerId: string) => Promise<{ view?: DealerView; error?: string }>
+  sheets: {
+    /** Reads one dealer's sheet, or all of them, right now. */
+    read: (dealerId?: string) => Promise<{ error?: string }>
+    /** Opens a sheet and says what it holds. Saves nothing. */
+    check: (link: string) => Promise<{ found?: FoundSheet; error?: string }>
+    /** Sheets shared with the reader that nobody is linked to yet. */
+    discover: () => Promise<{ found?: FoundSheet[]; more?: number; error?: string }>
+  }
 }
 
 const OFFLINE = 'The portal could not be reached. Check your connection and try again.'
@@ -62,6 +72,11 @@ function useServerPortal(): Portal {
     stream.addEventListener('view', (e) => {
       setView(JSON.parse((e as MessageEvent<string>).data) as View)
       setStatus('live')
+    })
+    // Sent when a look at Google found nothing new, so "synced" stays true to the second.
+    stream.addEventListener('beat', (e) => {
+      const b = JSON.parse((e as MessageEvent<string>).data) as { at: number | null; reader?: ReaderStatus }
+      setView((v) => (v && 'syncedAt' in v ? ({ ...v, syncedAt: b.at, ...(b.reader ? { reader: b.reader } : {}) } as View) : v))
     })
     stream.addEventListener('signed-out', signedOut)
     stream.onerror = () => {
@@ -108,6 +123,20 @@ function useServerPortal(): Portal {
       const r = await post<{ password?: string }>('/api/action', { action })
       return { error: r.data.error, password: r.data.password }
     },
+    async viewAs(id) {
+      try {
+        const res = await fetch(`/api/view/${encodeURIComponent(id)}`)
+        const data = (await res.json()) as DealerView & { error?: string }
+        return res.ok ? { view: data } : { error: data.error ?? OFFLINE }
+      } catch {
+        return { error: OFFLINE }
+      }
+    },
+    sheets: {
+      read: async (dealerId) => ({ error: (await post('/api/sheets/read', { dealerId })).data.error }),
+      check: async (link) => (await post<{ found?: FoundSheet }>('/api/sheets/check', { link })).data,
+      discover: async () => (await post<{ found?: FoundSheet[]; more?: number }>('/api/sheets/discover', {})).data,
+    },
     async changePassword(current, next) {
       const r = await post('/api/password', { current, next })
       if (r.ok) reconnect()
@@ -117,6 +146,30 @@ function useServerPortal(): Portal {
 }
 
 /** The same screens and rules, running in the page with sample data and no server. */
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const sampleSheets = (data: Data): FoundSheet[] =>
+  (
+    [
+      ['GP-137', 'Elina Vanaga', 58.42, 3.61, 32.9, 0.81, 2],
+      ['GP-138', 'Marko Petrov', 49.07, 3.78, 33.8, 0.74, 4],
+    ] as const
+  ).map(([gpId, name, finalScore, bjPod, baPod, wheel, mistakes]) => {
+    const sheetId = `demo-shared-sheet-${gpId.toLowerCase()}-0000`
+    const month = Object.values(data.results)[0]?.[0]?.month ?? '2026-12'
+    return {
+      sheetId,
+      title: `${gpId} ${name}`,
+      gpId,
+      name,
+      months: [month],
+      latest: { month, finalScore, bjPod, baPod, wheel, mistakes, totalMistakes: mistakes, evaluation: 85, hours: 96 },
+      evaluations: [{ month, score: 85 }],
+      problems: [],
+      match: data.people.find((p) => p.id === gpId)?.id ?? null,
+      linkedTo: data.people.find((p) => p.sheetId === sheetId)?.id ?? null,
+    }
+  })
+
 const LOGO_KEY = 'portal-demo-logo'
 const savedLogo = () => {
   try {
@@ -148,7 +201,9 @@ function usePreviewPortal(): Portal {
   const view = useMemo(() => {
     if (!me) return null
     const accounts = Object.fromEntries(data.people.map((p) => [p.id, { mustChange: false, lastLogin: DEMO_LOGINS.some((l) => l.id === p.id) ? Date.now() - 864e5 : null }]))
-    return viewFor(data, me, { mustChange: false, lastLogin: null }, accounts)
+    const v = viewFor(data, me, { mustChange: false, lastLogin: null }, accounts)
+    if (v && v.role === 'om' && 'people' in v) v.reader = { mode: 'demo', email: 'portal-reader@example.com', every: 10, lastLook: data.sync.lastAt, reading: 0, seen: Object.keys(data.sync.sheets).length + 2, error: null }
+    return v
   }, [data, me])
   const dataRef = useRef(data)
   dataRef.current = data
@@ -181,6 +236,16 @@ function usePreviewPortal(): Portal {
         if (e instanceof ActionError) return { error: e.message }
         throw e
       }
+    },
+    async viewAs(id) {
+      const v = viewFor(dataRef.current, id, { mustChange: false, lastLogin: null })
+      return v && 'profile' in v ? { view: v } : { error: 'This account is turned off, so there is nothing to show.' }
+    },
+    // The demo has no server, so these answer with made-up sheets.
+    sheets: {
+      read: async () => (await wait(900), {}),
+      check: async () => (await wait(900), { found: sampleSheets(dataRef.current)[0]! }),
+      discover: async () => (await wait(1200), { found: sampleSheets(dataRef.current).filter((s) => !s.linkedTo), more: 0 }),
     },
     changePassword: async () => 'Passwords cannot be changed in the demo.',
   }

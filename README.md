@@ -21,7 +21,9 @@ The whole portal works in **English, Latvian and Russian**. Anyone can switch la
 - Edit any number for any dealer and month. The edit shows everywhere at once, including the ranking, and can be undone to go back to the sheet's number.
 - Send notices to everyone, a team or selected people, as normal or urgent, and see who has read each one.
 - Weekly and monthly reports for every dealer, by team, downloadable as CSV.
-- Add, edit, turn off or delete people; teams; lucky points; targets; the company logo; sheet sync health; agents; and an activity log.
+- **Control panel on every dealer's profile**: see their portal exactly as they see it, edit stats, edit the evaluation (score, ticks, comment, which photos show, or hide it), add lucky points, send them a notice, read their sheet now, and change their account.
+- **What dealers can see**: switch the ranking, top 10 numbers, evaluations or lucky points off for everyone, or for one dealer. The server stops sending what is switched off.
+- Add, edit, turn off or delete people; teams; lucky points; targets; the company logo; Google Sheets; agents; and an activity log.
 
 The server builds each person's view and sends only that. A dealer's browser never receives another dealer's evaluations, comments, hours, lucky points, or who a notice was sent to.
 
@@ -44,7 +46,7 @@ Needs Node 22.18 or newer.
 ```sh
 npm install
 npm run build
-DEMO=1 npm start          # http://localhost:3000
+npm run demo              # http://localhost:3000
 ```
 
 Demo sign-ins (password `demo1234`): dealer `GP-112`, team manager `TM-02`, operations manager `OM-01`. The demo changes every few seconds and resets every hour.
@@ -61,30 +63,47 @@ Each dealer has their own Google Sheet, as today:
 | December 2026, November 2026, … | The evaluation form: sections with their percentage, items with a tick box and remarks, `EVALUATION PER SHIFT`, and the text under `Commentary from Team Manager`. |
 
 - The **final score is taken from the sheet as it is**. The portal does not recalculate it.
-- If a sheet's GP ID does not match the person it is linked to, nothing is imported and the sync page says why. This stops one dealer's numbers showing under another name.
-- A cell that is not a number is skipped and listed on the sync page, so one typo never stops the rest.
+- If a sheet's GP ID does not match the person it is linked to, nothing is imported and the Google Sheets page says why. This stops one dealer's numbers showing under another name.
+- A cell that is not a number is skipped and listed on the Google Sheets page, so one typo never stops the rest.
 
-**Lucky points** live in a `Lucky points` tab (Date, GP ID, Points, Reason, Added by) in one central sync sheet, where pit bosses and Scheduling add them. Operations managers can also add them in the portal. Points count in the month they are earned.
+**Lucky points** live in a `Lucky points` tab (Date, GP ID, Points, Reason, Added by) in one sheet of its own, where pit bosses and Scheduling add them. Operations managers can also add them in the portal. Points count in the month they are earned.
 
 ## Connect the sheets
 
-1. Host the portal (below) and note its `https://` address.
-2. Make one Google Sheet for the sync, owned by an account that can open every dealer's sheet.
-3. In it, open **Extensions > Apps Script** and paste [`google-sheet/Code.gs`](google-sheet/Code.gs).
-4. In **Project Settings > Script Properties** add `PORTAL_URL` and `SYNC_TOKEN`.
-5. Run `setUp` once and allow access. It adds the Lucky points tab and a one-minute timer.
-6. In the portal, add each dealer with their sheet link (one by one, or **Import list**).
+The server reads the sheets by itself, in the background. It asks Google for one permission only, `drive.readonly`, so it **cannot change a sheet**, even one shared with it as Editor. Edits made in the portal stay in the portal.
 
-Every minute the script asks the portal which sheets to read, opens only the ones that changed since last time, and sends them. Edits to the Lucky points tab are sent at once. A run stops after four minutes and the rest are picked up next minute, so large studios are fine.
+1. In [Google Cloud](https://console.cloud.google.com) make a project and switch on the **Google Drive API** and the **Google Sheets API**.
+2. Make a **service account** (no roles needed), then add a **JSON key** to it and download the file.
+3. Put the file on the server as `google-key.json` and set `GOOGLE_KEY=./google-key.json`. Keep it private; it is in `.gitignore`.
+4. Share every dealer's sheet, or the Drive folder they are in, with the service account's address as **Viewer**. The address is shown in the portal under **Google Sheets**.
+5. In the portal open **Google Sheets**. **Test a sheet** shows what would be read from a link without saving it. **Find sheets** finds everything shared with the reader and links each sheet to the dealer with the same GP ID, making accounts for new ones.
+6. Lucky points: paste the link of the sheet with the `Lucky points` tab on the same page.
+
+How it stays fast: every 10 seconds (`READ_EVERY`) one request asks Google which sheets changed, and only those are opened. Google allows one account 60 sheet reads a minute; the reader keeps to 50 and queues the rest, so if 100 sheets change at the same moment the last one arrives after about two minutes. Formulas can change a sheet without Google marking it as changed, so each sheet is also read again every 10 minutes. If Google cannot be reached, the last numbers stay and the admin is told.
+
+Photos in evaluation tabs are read too, both in a cell and floating over the cells. They follow a little after the numbers.
+
+<details>
+<summary>Without a service account: the Apps Script way</summary>
+
+If the company does not allow service accounts, a script in one central sheet can send the numbers every minute instead. Leave `GOOGLE_KEY` empty, set `SYNC_TOKEN`, paste [`google-sheet/Code.gs`](google-sheet/Code.gs) into **Extensions > Apps Script**, add `PORTAL_URL` and `SYNC_TOKEN` to its Script Properties, and run `setUp` once.
+
+</details>
 
 ## Host it
+
+GitHub Pages shows the demo only. It cannot read sheets or sign anyone in, because it has no server. The real portal needs a server that is always on.
+
+To try the real portal on your own computer: `npm install`, `npm run build`, `npm run setup` (makes the settings and the first admin password), then `npm start`.
 
 Any host that runs a Dockerfile works (Railway, Render, Fly.io, a company server). Run **one instance** and mount a volume at `/data`.
 
 | Variable | Value |
 | --- | --- |
 | `SESSION_SECRET` | `openssl rand -hex 32` |
-| `SYNC_TOKEN` | `openssl rand -hex 32`, the same value as in the sync sheet |
+| `GOOGLE_KEY` | Path to the service account's JSON key, or the JSON itself (plain or base64) |
+| `READ_EVERY` | Seconds between looks for changed sheets. 10 by default. |
+| `SYNC_TOKEN` | Only for the Apps Script way: `openssl rand -hex 32` |
 | `ADMIN_ID`, `ADMIN_NAME`, `ADMIN_PASSWORD` | The first operations manager. Used only on the very first start. They must choose a new password when they sign in. |
 | `TIME_ZONE` | `Europe/Riga` by default |
 | `BRAND_NAME`, `BRAND_TAGLINE` | Optional. The name shown in the portal. |
@@ -107,7 +126,7 @@ Names, scores, evaluations and rankings are personal data about staff. Get writt
 
 ```
 shared/        rules used by both server and browser: sheet reading, scores, lucky points, ranking, permissions, views
-server/        sign-in, live updates, admin actions, sync endpoints
+server/        sign-in, live updates, admin actions, the background Google Sheets reader
 src/           the website (React)
 google-sheet/  the Apps Script for the sync sheet
 tests/         npm test

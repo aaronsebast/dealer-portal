@@ -7,7 +7,7 @@ export interface RawTab {
   display: string[][]
   /** Photos found in the tab. The server stores the picture and leaves only `src` here. */
   images?: { src?: string; data?: string; mime?: string; cell?: string; caption?: string }[]
-  /** Photos floating over the cells, which Google does not let scripts read. */
+  /** Photos that could not be read: too large, or not a normal picture. */
   imagesSkipped?: number
 }
 
@@ -87,7 +87,7 @@ export function parseDealerSheet(sheet: RawSheet, now: Date): ParsedSheet {
     tabYears.set(index, [...(tabYears.get(index) ?? []), year])
     const evaluation = parseEvaluation(tab, toMonthKey(year, index))
     if (evaluation) evaluations.push(evaluation)
-    if (tab.imagesSkipped) problems.push(`${name.trim()}: ${tab.imagesSkipped} photo(s) float over the cells and cannot be read. Insert them with Insert > Image > Image in cell.`)
+    if (tab.imagesSkipped) problems.push(`${name.trim()}: ${tab.imagesSkipped} photo(s) could not be read. Use PNG or JPG pictures under 4 MB, added with Insert > Image > Image in cell.`)
   }
 
   const results: MonthResult[] = []

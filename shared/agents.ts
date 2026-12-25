@@ -95,6 +95,9 @@ export const luckyEvent = (e: LuckyEntry, name: string, at: number, id: string):
 export interface SyncPayload {
   sheets?: RawSheet[]
   lucky?: RawTab
+  luckyModified?: number
+  /** Why the lucky points could not be read. Points already in the portal stay. */
+  luckyError?: string
 }
 
 const sameId = (a: string, b: string) => a.replace(/[-\s]/g, '').toUpperCase() === b.replace(/[-\s]/g, '').toUpperCase()
@@ -110,6 +113,7 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
   const events: FeedEvent[] = []
   const tally = Object.fromEntries(AGENT_IDS.map((a) => [a, { checked: 0, changed: 0, issues: 0 }])) as Tally
   const date = new Date(now)
+  const fromTotal = data.settings.mistakesColumn === 'totalMistakes'
   const pending: Omit<Alert, 'id' | 'at' | 'first' | 'count' | 'resolved'>[] = []
 
   for (const sheet of payload.sheets ?? []) {
@@ -121,6 +125,7 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
       continue
     }
     const parsed = parseDealerSheet(sheet, date)
+    if (fromTotal) parsed.results = parsed.results.map((r) => ({ ...r, mistakes: r.totalMistakes }))
     const problems = [...parsed.problems]
     if (parsed.gpId && !sameId(parsed.gpId, person.id)) {
       problems.unshift(`This sheet belongs to ${parsed.gpId}, but it is linked to ${person.id}. Nothing was imported. Check the sheet link.`)
@@ -172,7 +177,9 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
     }
     next.lucky = [...next.lucky.filter((e) => e.source === 'portal'), ...entries]
     next.sync.problems = problems
+    if (payload.luckyModified) next.sync.luckyModified = payload.luckyModified
   }
+  if (payload.luckyError) next.sync.problems = [payload.luckyError]
 
   const ran = new Set<AgentId>(payload.sheets?.length ? AGENT_IDS.filter((a) => a !== 'lsk' && a !== 'lucky') : [])
   if (payload.sheets?.length || payload.lucky) ran.add('lucky')
@@ -199,13 +206,13 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
 }
 
 /** A second, independent read: header text and the numbers as the sheet displays them. */
-export function crossRead(sheet: RawSheet): Partial<Record<ResultKey, number | null>> | null {
+export function crossRead(sheet: RawSheet, mistakes: 'mistakes' | 'total mistakes' = 'mistakes'): Partial<Record<ResultKey, number | null>> | null {
   const tab = Object.entries(sheet.tabs ?? {}).find(([n]) => n.trim().toLowerCase() === 'results')?.[1]
   if (!tab) return null
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim()
   const head = tab.display.findIndex((r) => r.some((c) => norm(String(c)) === 'month'))
   if (head < 0) return null
-  const names: Record<string, ResultKey> = { 'bj pod': 'bjPod', 'ba pod': 'baPod', 'wheel acc': 'wheel', 'final score': 'finalScore', mistakes: 'mistakes', evaluation: 'evaluation', 'table hours': 'hours' }
+  const names: Record<string, ResultKey> = { 'bj pod': 'bjPod', 'ba pod': 'baPod', 'wheel acc': 'wheel', 'final score': 'finalScore', [mistakes]: 'mistakes', evaluation: 'evaluation', 'table hours': 'hours' }
   const cols: Partial<Record<ResultKey, number>> = {}
   tab.display[head]!.forEach((c, i) => {
     const key = names[norm(String(c))]
@@ -247,7 +254,7 @@ export function supervise(data: Data, payload: SyncPayload, now: number, id: () 
     const person = next.people.find((p) => p.sheetId === sheet.sheetId)
     if (!person || sheet.error) continue
     touched.add(person.id)
-    const second = crossRead(sheet)
+    const second = crossRead(sheet, data.settings.mistakesColumn === 'totalMistakes' ? 'total mistakes' : 'mistakes')
     const stored = next.results[person.id]?.[0]
     if (!second || !stored) continue
     for (const [key, v] of Object.entries(second) as [ResultKey, number | null][]) {
@@ -282,7 +289,7 @@ export function watch(data: Data, now: number, id: () => string, seen = new Set<
   }
   const linked = next.people.filter((p) => p.role === 'dealer' && p.active && p.sheetId)
   if (linked.length && (!next.sync.lastAt || now - next.sync.lastAt > STALE_SYNC)) {
-    flag({ key: 'delay:sync', severity: 'error', agent: 'lsk', dealerId: null, text: `No update has arrived from the Google Sheets for ${next.sync.lastAt ? Math.round((now - next.sync.lastAt) / 60_000) : 'over'} minutes. Check that the sync sheet's script is still running.` })
+    flag({ key: 'delay:sync', severity: 'error', agent: 'lsk', dealerId: null, text: `No update has arrived from the Google Sheets for ${next.sync.lastAt ? Math.round((now - next.sync.lastAt) / 60_000) : 'over'} minutes. Open the Google Sheets page to see why.` })
   } else if (next.sync.lastAt) {
     for (const p of linked) {
       const s = next.sync.sheets[p.id]
@@ -294,6 +301,12 @@ export function watch(data: Data, now: number, id: () => string, seen = new Set<
   }
   next = settle(next, (k) => k.startsWith('delay:'), own)
   return next
+}
+
+/** Marks a look at Google that found nothing new: the agents ran and everything still stands. */
+export function idle(data: Data, now: number, id: () => string): Data {
+  const agents = Object.fromEntries(Object.entries(data.agents).map(([k, a]) => [k, { ...a, lastRun: now, changed: 0 }])) as Data['agents']
+  return watch({ ...data, agents, sync: { ...data.sync, lastAt: now } }, now, id)
 }
 
 /** Keeps one value per dealer per day for weekly views. Old days drop off after 120 days. */

@@ -42,6 +42,7 @@ export interface EvalSection {
 }
 
 export interface EvalImage {
+  hidden?: boolean
   src: string
   caption: string
 }
@@ -55,6 +56,10 @@ export interface Evaluation {
   details: { label: string; value: string }[]
   /** Photos the team manager put in the tab. Often none. */
   images: EvalImage[]
+  /** Set when an operations manager changed it by hand. */
+  edited?: boolean
+  /** Set for managers when the dealer cannot see it. */
+  hidden?: boolean
 }
 
 export interface LuckyEntry {
@@ -79,6 +84,59 @@ export interface Settings {
   targets: Record<TargetKey, Target>
   /** Lucky points that clear one mistake. */
   luckyPerMistake: number
+  /** Which column of the Results tab holds every mistake, before lucky points. */
+  mistakesColumn?: 'mistakes' | 'totalMistakes'
+  /** The Google Sheet with the Lucky points tab. Only operations managers receive it. */
+  luckySheetId?: string | null
+}
+
+/** Parts of a dealer's portal an operations manager can switch off, for everyone or for one dealer. */
+export type PageKey = 'ranking' | 'topStats' | 'evaluations' | 'lucky'
+export interface Access {
+  all: PageKey[]
+  people: Record<string, PageKey[]>
+}
+
+/** Changes an operations manager made to an evaluation, laid over what the sheet says. */
+export interface EvalEdit {
+  score?: number | null
+  comment?: string
+  /** "section|item" → met or not met. */
+  items?: Record<string, boolean>
+  /** Addresses of photos the dealer does not see. */
+  hiddenPhotos?: string[]
+  /** The dealer does not see this evaluation at all. */
+  hidden?: boolean
+}
+
+/** What the background reader is doing. */
+export interface ReaderStatus {
+  mode: 'google' | 'script' | 'demo'
+  /** The address each sheet is shared with, as Viewer. */
+  email: string | null
+  /** Seconds between looks. */
+  every: number
+  lastLook: number | null
+  /** Sheets still waiting to be read in this look. */
+  reading: number
+  /** Sheets shared with the reader. */
+  seen: number
+  error: string | null
+}
+
+/** What the portal finds in a sheet before anything is saved. */
+export interface FoundSheet {
+  sheetId: string
+  title: string
+  gpId: string | null
+  name: string | null
+  months: MonthKey[]
+  latest: MonthResult | null
+  evaluations: { month: MonthKey; score: number | null }[]
+  problems: string[]
+  /** The dealer with the same GP ID, when there is one. */
+  match: string | null
+  linkedTo: string | null
 }
 
 export interface Announcement {
@@ -175,11 +233,13 @@ export interface Data {
   evaluations: Record<string, Evaluation[]>
   lucky: LuckyEntry[]
   overrides: Overrides
+  evalEdits: Record<string, Record<MonthKey, EvalEdit>>
+  access: Access
   settings: Settings
   announcements: Announcement[]
   audit: AuditEntry[]
   feed: FeedEvent[]
-  sync: { lastAt: number | null; sheets: Record<string, SheetStatus>; problems: string[] }
+  sync: { lastAt: number | null; sheets: Record<string, SheetStatus>; problems: string[]; luckyModified?: number | null }
   agents: Record<AgentId, AgentStatus>
   alerts: Alert[]
   history: Record<string, DaySnapshot>
@@ -247,6 +307,8 @@ interface BaseView {
   boards: Record<MonthKey, Board>
   announcements: Announcement[]
   feed: FeedEvent[]
+  /** Parts switched off. For managers this is always empty. */
+  hidden: PageKey[]
   syncedAt: number | null
   updatedAt: number
   brandLogo: string | null
@@ -269,6 +331,8 @@ export interface StaffView extends BaseView {
   agents?: Data['agents']
   alerts?: Alert[]
   history?: Data['history']
+  access?: Access
+  reader?: ReaderStatus
 }
 
 export type View = DealerView | StaffView

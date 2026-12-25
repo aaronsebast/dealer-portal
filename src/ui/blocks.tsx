@@ -3,11 +3,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { noticeFor } from '../../shared/actions.ts'
 import { luckyFor, METRICS, onTarget, previousMonth, show, TARGET_KEYS } from '../../shared/metrics.ts'
 import type { Announcement, Board, BoardRow, EvalImage, Evaluation, FeedEvent, MonthKey, MonthResult, Person, Profile, PublicStats, ResultKey, Settings, TargetKey } from '../../shared/types.ts'
-import { ago, dateText, month as monthText, plural, STAT, STAT_SHORT, t } from '../i18n.ts'
+import { ago, dateText, month as monthText, plural, sheetWord, STAT, STAT_SHORT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
-import { Bars, LineChart, Ring, type Series } from './charts.tsx'
+import { Bars, Gauge, LineChart, Ring, type Series } from './charts.tsx'
 import { Icon, type IconName } from './icons.tsx'
-import { Avatar, Card, Delta, Drawer, Empty, Num, Pill, Segmented } from './kit.tsx'
+import { Avatar, Card, Delta, Drawer, Empty, Num, Pill, Segmented, useFlash } from './kit.tsx'
 
 const fmt2 = (n: number) => n.toFixed(2)
 export const isTarget = (k: ResultKey): k is TargetKey => (TARGET_KEYS as ResultKey[]).includes(k)
@@ -131,7 +131,7 @@ export function UrgentBar({ notices, meId, now, onRead }: { notices: Announcemen
 
 /* ── Home: score, rank and tiles ────────────────────────── */
 
-export function HomeHero({ profile, month, months, boards, self = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; boards: Record<MonthKey, Board>; self?: boolean }) {
+export function HomeHero({ profile, month, months, boards, self = true, ranked = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; boards: Record<MonthKey, Board>; self?: boolean; ranked?: boolean }) {
   const r = profile.results.find((x) => x.month === month)
   const prevKey = previousMonth(months, month)
   const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
@@ -141,8 +141,9 @@ export function HomeHero({ profile, month, months, boards, self = true }: { prof
   const recent = [...months].sort().filter((m) => m <= month).slice(-3)
   const values = recent.map((m) => profile.results.find((x) => x.month === m)?.finalScore ?? null)
   const top = Math.max(1, ...values.map((v) => v ?? 0))
+  const flash = useFlash(r?.finalScore)
   return (
-    <section className="hero span-all" aria-label={t('Final score and rank')}>
+    <section className={`hero span-all${ranked ? '' : ' two'}${flash ? ' flash' : ''}`} aria-label={t('Final score and rank')}>
       <svg className="hero-art" viewBox="0 0 200 200" aria-hidden="true">
         {[96, 78, 60, 34].map((c) => (
           <circle key={c} cx="100" cy="100" r={c} />
@@ -162,7 +163,7 @@ export function HomeHero({ profile, month, months, boards, self = true }: { prof
           </p>
         )}
       </div>
-      <div className="hero-block">
+      {ranked && <div className="hero-block">
         <p className="hero-label">{self ? t('Your rank') : t('Rank in the studio')}</p>
         <div className="hero-rank">
           {me && me.rank <= 3 && <Medal rank={me.rank} size={46} delay={0.3} />}
@@ -178,7 +179,7 @@ export function HomeHero({ profile, month, months, boards, self = true }: { prof
                 ? t('Inside the top 10')
                 : ''}
         </p>
-      </div>
+      </div>}
       <div className="hero-block hero-months">
         <p className="hero-label">{t('Last 3 months')}</p>
         <ol>
@@ -197,6 +198,12 @@ export function HomeHero({ profile, month, months, boards, self = true }: { prof
   )
 }
 
+const RANGE: Record<TargetKey, (target: number) => [number, number]> = {
+  bjPod: (v) => [v * 0.84, v * 1.16],
+  baPod: (v) => [v * 0.86, v * 1.14],
+  wheel: () => [0, 1],
+}
+
 /** One number on the home page. Green inside the target, red outside it. Opens the stat's own page. */
 export function StatTile({ k, value, prev, settings, href, note, delay = 0 }: { k: ResultKey | 'lucky'; value: number | null; prev?: number | null; settings: Settings; href?: string | null; note?: string; delay?: number }) {
   const target = k !== 'lucky' && isTarget(k)
@@ -204,22 +211,30 @@ export function StatTile({ k, value, prev, settings, href, note, delay = 0 }: { 
   const tone = ok === null ? (k === 'lucky' ? 'gold' : 'plain') : ok ? 'good' : 'bad'
   const label = k === 'lucky' ? t('Lucky points') : STAT[k]!()
   const icon: IconName = k === 'lucky' ? 'clover' : STAT_ICON[k]
+  const flash = useFlash(value)
   const format = (n: number) => (k === 'lucky' ? String(Math.round(n)) : show(k, n))
   return (
-    <motion.a href={href ?? undefined} className={`tile ${tone}${href ? '' : ' static'}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
+    <motion.a href={href ?? undefined} className={`tile ${tone}${href ? '' : ' static'}${flash ? ' flash' : ''}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
       <header>
         <span className="tile-icon">
           <Icon name={icon} size={17} />
         </span>
         <span className="tile-label">{label}</span>
+      </header>
+      <div className="tile-main">
+        <p className="tile-value">{value === null ? '–' : <Num value={value} format={format} />}</p>
         {ok !== null && (
           <span className={`chip ${tone}`}>
             <Icon name={ok ? 'check' : 'alert'} size={12} />
             {ok ? t('On target') : t('Off target')}
           </span>
         )}
-      </header>
-      <p className="tile-value">{value === null ? '–' : <Num value={value} format={format} />}</p>
+      </div>
+      {target && (() => {
+        const tg = settings.targets[k]
+        const [min, max] = RANGE[k](tg.value)
+        return <Gauge value={value} target={tg.value} better={tg.better} min={min} max={max} label={`${label} ${value === null ? '–' : format(value)}, ${targetLabel(k, settings)}`} />
+      })()}
       <footer>
         <span>{target ? t('Target {target}', { target: targetLabel(k, settings) }) : note}</span>
         {k !== 'lucky' && prev !== undefined && (
@@ -231,7 +246,7 @@ export function StatTile({ k, value, prev, settings, href, note, delay = 0 }: { 
 }
 
 /** The six tiles a dealer sees first. */
-export function StatTiles({ profile, month, months, settings, links = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; settings: Settings; links?: boolean }) {
+export function StatTiles({ profile, month, months, settings, links = true, lucky: showLucky = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; settings: Settings; links?: boolean; lucky?: boolean }) {
   const r = profile.results.find((x) => x.month === month)
   const prevKey = previousMonth(months, month)
   const p = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
@@ -240,13 +255,13 @@ export function StatTiles({ profile, month, months, settings, links = true }: { 
   const pv = (k: ResultKey) => (prevKey ? (p?.[k] ?? null) : undefined)
   const link = (page: string) => (links ? `#${page}` : null)
   return (
-    <div className="tiles span-all">
+    <div className={`tiles span-all${showLucky ? '' : ' five'}`}>
       <StatTile k="bjPod" value={v('bjPod')} prev={pv('bjPod')} settings={settings} href={link('stat-bjPod')} delay={0.02} />
       <StatTile k="baPod" value={v('baPod')} prev={pv('baPod')} settings={settings} href={link('stat-baPod')} delay={0.06} />
       <StatTile k="wheel" value={v('wheel')} prev={pv('wheel')} settings={settings} href={link('stat-wheel')} delay={0.1} />
-      <StatTile k="mistakes" value={v('mistakes')} prev={pv('mistakes')} settings={settings} href={link('stat-mistakes')} note={t('Every mistake this month')} delay={0.14} />
-      <StatTile k="totalMistakes" value={v('totalMistakes')} prev={pv('totalMistakes')} settings={settings} href={link('stat-mistakes')} note={lucky.cleared ? t('After {n} cleared by lucky points', { n: lucky.cleared }) : t('After lucky points')} delay={0.18} />
-      <StatTile k="lucky" value={lucky.points} settings={settings} href={link('lucky')} note={lucky.cleared ? t('{n} mistakes cleared', { n: lucky.cleared }) : t('{n} more to clear one mistake', { n: lucky.toNext })} delay={0.22} />
+      <StatTile k="mistakes" value={v('mistakes')} prev={pv('mistakes')} settings={settings} href={link('stat-mistakes')} note={t('All this month')} delay={0.14} />
+      <StatTile k="totalMistakes" value={v('totalMistakes')} prev={pv('totalMistakes')} settings={settings} href={link('stat-mistakes')} note={showLucky && lucky.cleared ? `${v('mistakes') ?? '–'} − ${lucky.cleared} ${t('cleared')}` : t('After lucky points')} delay={0.18} />
+      {showLucky && <StatTile k="lucky" value={lucky.points} settings={settings} href={link('lucky')} note={lucky.cleared ? t('{n} mistakes cleared', { n: lucky.cleared }) : t('{n} more to clear one mistake', { n: lucky.toNext })} delay={0.22} />}
     </div>
   )
 }
@@ -276,7 +291,7 @@ export function MonthBars({ k, months, results, settings, compare }: { k: Result
             <div key={m} className={`mbar-col${i === oldest.length - 1 ? ' now' : ''}`}>
               {v !== null && (
                 <motion.div className={`mbar ${ok === null ? 'plain' : ok ? 'good' : 'bad'}`} initial={{ height: 0 }} animate={{ height: pct(v) }} transition={{ duration: 0.8, delay: i * 0.1, ease: [0.16, 1, 0.3, 1] }}>
-                  <span className="mbar-val">{show(k, v)}</span>
+                  <span className={`mbar-val${v / max > 0.22 ? ' in' : ''}`}>{show(k, v)}</span>
                 </motion.div>
               )}
               {c !== null && <span className="mbar-top" style={{ bottom: pct(c) }} title={`${t('Top 10 average')}: ${show(k, c)}`} />}
@@ -429,7 +444,7 @@ export function Photos({ images }: { images: EvalImage[] }) {
       </p>
       <ul>
         {images.map((img, i) => (
-          <motion.li key={img.src + i} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: i * 0.05 }}>
+          <motion.li key={img.src + i} className={img.hidden ? 'is-hidden' : ''} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: i * 0.05 }}>
             <button onClick={() => setOpen(i)} aria-label={`${t('Open photo')} ${i + 1}${img.caption ? `: ${img.caption}` : ''}`}>
               <img src={img.src} alt="" loading="lazy" />
               {img.caption && <span>{img.caption}</span>}
@@ -453,11 +468,13 @@ export function EvaluationView({ evaluation, compact }: { evaluation: Evaluation
         </Ring>
         <div>
           <p className="eval-title">{t('Evaluation per shift')}</p>
+          {evaluation.hidden && <Pill tone="warn" icon="eyeOff">{t('Hidden from the dealer')}</Pill>}
+          {evaluation.edited && !evaluation.hidden && <Pill tone="brass" icon="edit">{t('Edited by hand')}</Pill>}
           {evaluation.details.length > 0 && (
             <dl>
               {evaluation.details.map((d) => (
                 <div key={d.label}>
-                  <dt>{d.label}</dt>
+                  <dt>{sheetWord(d.label)}</dt>
                   <dd>{d.value}</dd>
                 </div>
               ))}
@@ -476,7 +493,7 @@ export function EvaluationView({ evaluation, compact }: { evaluation: Evaluation
           return (
             <li key={s.name}>
               <div className="eval-row">
-                <span>{s.name}</span>
+                <span>{sheetWord(s.name)}</span>
                 <span className="eval-weight">{s.weight != null ? `${s.weight}%` : ''}</span>
                 <b>{t('{a} of {b}', { a: met, b: s.items.length })}</b>
               </div>
@@ -488,7 +505,7 @@ export function EvaluationView({ evaluation, compact }: { evaluation: Evaluation
                   {s.items.map((i) => (
                     <li key={i.name} className={i.ok ? 'ok' : i.ok === false ? 'no' : ''}>
                       <Icon name={i.ok ? 'check' : 'cross'} size={15} label={i.ok ? t('Met') : t('Not met')} />
-                      <span>{i.name}</span>
+                      <span>{sheetWord(i.name)}</span>
                       {i.note && <em>{i.note}</em>}
                     </li>
                   ))}
@@ -564,7 +581,7 @@ export function feedText(e: FeedEvent): string {
   if (e.kind === 'lucky' && e.points !== undefined) return t('{points} lucky points: {reason}', { points: `${e.points > 0 ? '+' : ''}${e.points}`, reason: t(e.reason ?? '') })
   if (e.kind === 'notice' && e.title) return t('New notice: {title}', { title: e.title })
   if (e.kind === 'rules') return t('The rules or targets were updated')
-  return e.text
+  return t(e.text)
 }
 
 export function Feed({ events, now, names, empty }: { events: FeedEvent[]; now: number; names?: boolean; empty?: string }) {
@@ -694,13 +711,13 @@ export function Notices({
 
 /* ── Ranking blocks ─────────────────────────────────────── */
 
-export function TopTen({ board, meId, onPick, limit = 10 }: { board: Board | undefined; meId?: string; onPick: (row: BoardRow) => void; limit?: number }) {
+export function TopTen({ board, meId, onPick, limit = 10 }: { board: Board | undefined; meId?: string; onPick?: (row: BoardRow) => void; limit?: number }) {
   if (!board?.rows.length) return <Empty icon="trophy" title={t('No ranking yet')}>{t('The ranking starts when final scores arrive from the sheets.')}</Empty>
   const rows = board.rows.slice(0, limit)
   const mine = board.mine && !rows.some((r) => r.id === board.mine!.id) ? board.mine : null
   const line = (r: BoardRow, k: number) => (
     <motion.li key={r.id} layout transition={{ type: 'spring', stiffness: 260, damping: 30 }} className={r.id === meId ? 'me' : ''}>
-      <button onClick={() => onPick(r)} aria-label={t('{name}, rank {rank}. See their stats', { name: r.name, rank: r.rank })}>
+      <button onClick={() => onPick?.(r)} disabled={!onPick} aria-label={t('{name}, rank {rank}. See their stats', { name: r.name, rank: r.rank })}>
         <span className="rank-cell">
           <RankMark rank={r.rank} size={26} delay={k * 0.08} />
         </span>

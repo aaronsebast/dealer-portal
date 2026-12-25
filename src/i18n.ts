@@ -57,6 +57,8 @@ export function useLang(): [Lang, (l: Lang) => void] {
  */
 export function t(text: string, vars?: Record<string, string | number | null | undefined>): string {
   const out = DICT[current][text] ?? text
+  // Latvian and Russian write months in lower case inside a sentence.
+  if (vars?.month && current !== 'en') vars = { ...vars, month: String(vars.month).replace(/^\p{L}/u, (c) => (out.startsWith('{month}') ? c : c.toLowerCase())) }
   return vars ? out.replace(/\{(\w+)\}/g, (m, k: string) => (vars[k] === undefined || vars[k] === null ? m : String(vars[k]))) : out
 }
 
@@ -96,6 +98,14 @@ export function ago(at: number | null, now: number): string {
   if (s < 86400) return rtf.format(-Math.floor(s / 3600), 'hour')
   return rtf.format(-Math.floor(s / 86400), 'day')
 }
+
+/** Headings of the evaluation form, which are always English in the sheet. Unknown ones stay as written. */
+export function sheetWord(text: string): string {
+  if (current === 'en') return text
+  const key = text.trim().toLowerCase()
+  return (forms[current] ??= new Map(Object.entries(DICT[current]).map(([k, v]) => [k.toLowerCase(), v]))).get(key) ?? text
+}
+const forms: Partial<Record<Lang, Map<string, string>>> = {}
 
 /** Stat names, short and long, in the reader's language. */
 export const STAT: Record<string, () => string> = {

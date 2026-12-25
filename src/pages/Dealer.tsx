@@ -2,12 +2,12 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { Action } from '../../shared/actions.ts'
 import { luckyFor, onTarget, previousMonth, show } from '../../shared/metrics.ts'
-import type { BoardRow, DealerView, MonthKey, Profile, PublicStats, ResultKey, StaffView } from '../../shared/types.ts'
+import type { BoardRow, DealerView, MonthKey, PageKey, Profile, PublicStats, ResultKey, StaffView } from '../../shared/types.ts'
 import { month as monthText, STAT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
 import { CompareDrawer, EvaluationView, Feed, HistoryTable, HomeHero, isTarget, LuckyLedger, LuckyMath, Medal, MonthBars, Notices, STAT_ICON, StatTiles, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
 import { Icon } from '../ui/icons.tsx'
-import { Button, Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
+import { Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
 
 type Act = (a: Action) => Promise<{ error?: string; password?: string }>
 
@@ -17,23 +17,28 @@ export function DealerHome({ view, month, now, act }: { view: DealerView; month:
   const profile = view.profile
   const ev = profile.evaluations.find((e) => e.month === month)
   const read = (id: string) => act({ type: 'notice.read', id })
+  const off = (k: PageKey) => view.hidden.includes(k)
   return (
     <div className="page-grid">
       <UrgentBar notices={view.announcements} meId={view.me.id} now={now} onRead={read} />
-      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} />
-      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} />
+      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} ranked={!off('ranking')} />
+      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} lucky={!off('lucky')} />
       <div className="col-main">
-        <Card title={t('Evaluation for {month}', { month: monthText(month) })} action={<a className="link" href="#evaluations">{t('Open')}</a>}>
-          <EvaluationView evaluation={ev} compact />
-        </Card>
+        {!off('evaluations') && (
+          <Card title={t('Evaluation for {month}', { month: monthText(month) })} action={<a className="link" href="#evaluations">{t('Open')}</a>}>
+            <EvaluationView evaluation={ev} compact />
+          </Card>
+        )}
         <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
           <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent' || n.readBy[view.me.id]).slice(0, 2)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
         </Card>
       </div>
       <div className="col-side">
-        <Card title={t('Top 10')} action={<a className="link" href="#ranking">{t('Full ranking')}</a>}>
-          <TopTen board={view.boards[month]} meId={view.me.id} onPick={setPick} />
-        </Card>
+        {!off('ranking') && (
+          <Card title={t('Top 10')} action={<a className="link" href="#ranking">{t('Full ranking')}</a>}>
+            <TopTen board={view.boards[month]} meId={view.me.id} onPick={off('topStats') ? undefined : setPick} />
+          </Card>
+        )}
         <Card title={t('Live updates')}>
           <Feed events={view.feed.slice(0, 7)} now={now} />
         </Card>
@@ -44,25 +49,14 @@ export function DealerHome({ view, month, now, act }: { view: DealerView; month:
 }
 
 /** A manager's view of one dealer: everything, including evaluation, hours and lucky points. */
-export function DealerProfile({ view, profile, month, now, onEdit }: { view: StaffView; profile: Profile; month: MonthKey; now: number; onEdit?: () => void }) {
+export function DealerProfile({ view, profile, month, now, children }: { view: StaffView; profile: Profile; month: MonthKey; now: number; children?: React.ReactNode }) {
   const ev = profile.evaluations.find((e) => e.month === month)
   const r = profile.results.find((x) => x.month === month)
   const lucky = luckyFor(profile.lucky, month, view.settings.luckyPerMistake)
   const first = profile.person.name.split(' ')[0]!
-  const editedNow = profile.edited[month]?.length
   return (
     <div className="page-grid">
-      {onEdit && (
-        <div className="span-all edit-strip">
-          <p>
-            <Icon name="edit" size={16} />
-            {editedNow ? t('{n} numbers for this month were edited by hand. Edited cells are marked in the table.', { n: editedNow }) : t('Numbers come from the dealer’s sheet. You can correct any of them by hand.')}
-          </p>
-          <Button kind="secondary" icon="edit" onClick={onEdit}>
-            {t('Edit stats')}
-          </Button>
-        </div>
-      )}
+      {children}
       <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} self={false} />
       <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} links={false} />
       <div className="col-main">
@@ -105,7 +99,8 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
   const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
   const v = r?.[k] ?? null
   const ok = isTarget(k) ? onTarget(k, v, view.settings) : null
-  const pub = k !== 'evaluation' && k !== 'hours'
+  const pub = k !== 'evaluation' && k !== 'hours' && !view.hidden.includes('ranking')
+  const showLucky = !view.hidden.includes('lucky')
   const top = (m: MonthKey) => (pub ? (view.boards[m]?.topAverage[k as keyof PublicStats] ?? null) : null)
   const mistakes = k === 'mistakes'
   const rank = rowFor(view.boards[month], view.me.id)?.rank
@@ -161,8 +156,8 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
                   <tr>
                     <th className="left">{t('Month')}</th>
                     <th>{t('Mistakes')}</th>
-                    <th>{t('Lucky points')}</th>
-                    <th>{t('Cleared')}</th>
+                    {showLucky && <th>{t('Lucky points')}</th>}
+                    {showLucky && <th>{t('Cleared')}</th>}
                     <th>{t('Total mistakes')}</th>
                   </tr>
                 ) : (
@@ -170,7 +165,7 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
                     <th className="left">{t('Month')}</th>
                     <th>{t('You')}</th>
                     {pub && <th>{t('Top 10 average')}</th>}
-                    {k === 'finalScore' && <th>{t('Rank')}</th>}
+                    {k === 'finalScore' && pub && <th>{t('Rank')}</th>}
                   </tr>
                 )}
               </thead>
@@ -185,8 +180,8 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
                           {monthText(m)}
                         </th>
                         <td>{row?.mistakes ?? '–'}</td>
-                        <td className="gold-text">{l.points}</td>
-                        <td className="good-text">{l.cleared ? `−${l.cleared}` : '0'}</td>
+                        {showLucky && <td className="gold-text">{l.points}</td>}
+                        {showLucky && <td className="good-text">{l.cleared ? `−${l.cleared}` : '0'}</td>}
                         <td>
                           <b>{row?.totalMistakes ?? '–'}</b>
                         </td>
@@ -204,7 +199,7 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
                         <b>{show(k, val)}</b>
                       </td>
                       {pub && <td>{show(k, top(m))}</td>}
-                      {k === 'finalScore' && <td>{rowFor(view.boards[m], view.me.id)?.rank ?? '–'}</td>}
+                      {k === 'finalScore' && pub && <td>{rowFor(view.boards[m], view.me.id)?.rank ?? '–'}</td>}
                     </tr>
                   )
                 })}
@@ -213,7 +208,7 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
           </div>
           {mistakes && (
             <p className="muted small table-note">
-              {t('Every {n} lucky points clear one mistake.', { n: view.settings.luckyPerMistake })} <a href="#lucky">{t('How lucky points work')}</a>
+              {t('Every {n} lucky points clear one mistake.', { n: view.settings.luckyPerMistake })} {showLucky && <a className="link" href="#lucky">{t('How lucky points work')}</a>}
             </p>
           )}
         </Card>

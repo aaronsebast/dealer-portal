@@ -57,7 +57,7 @@ export function Pill({ tone = 'neutral', children, icon }: { tone?: 'good' | 'ba
 
 export function Avatar({ name, size = 36, me }: { name: string; size?: number; me?: boolean }) {
   return (
-    <span className={`avatar${me ? ' me' : ''}`} style={{ width: size, height: size, fontSize: size * 0.38 }} aria-hidden="true">
+    <span className={`avatar${me ? ' me' : ''}`} data-tone={me ? undefined : [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 6} style={{ width: size, height: size, fontSize: size * 0.38 }} aria-hidden="true">
       {initials(name)}
     </span>
   )
@@ -113,6 +113,35 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
       ))}
     </div>
   )
+}
+
+/** An on/off switch that saves as soon as it is pressed. */
+export function Switch({ on, label, hint, onChange, disabled }: { on: boolean; label: string; hint?: string; onChange: (on: boolean) => void; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} className="switch" disabled={disabled} onClick={() => onChange(!on)}>
+      <span className="switch-text">
+        <b>{label}</b>
+        {hint && <small>{hint}</small>}
+      </span>
+      <span className="switch-track" aria-hidden="true">
+        <motion.i layout transition={{ type: 'spring', stiffness: 600, damping: 36 }} />
+      </span>
+    </button>
+  )
+}
+
+/** True for a moment after a value changes, so live updates catch the eye. */
+export function useFlash(value: unknown): boolean {
+  const last = useRef(value)
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    if (Object.is(last.current, value)) return
+    last.current = value
+    setOn(true)
+    const timer = setTimeout(() => setOn(false), 1600)
+    return () => clearTimeout(timer)
+  }, [value])
+  return on
 }
 
 /** Modal dialog with focus trapping from the browser's own <dialog>. */
