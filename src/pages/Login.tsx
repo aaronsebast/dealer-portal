@@ -1,9 +1,11 @@
 import { motion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Role } from '../../shared/types.ts'
 import type { Portal } from '../portal.ts'
 import { t } from '../i18n.ts'
-import { AppIcon, LogoPlate } from '../ui/Brand.tsx'
+import { studioCity } from '../clock.ts'
+import { Clock } from '../ui/board.tsx'
+import { LogoButton, Wordmark } from '../ui/Brand.tsx'
 import { LangSwitch } from '../ui/LangSwitch.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Button, Field } from '../ui/kit.tsx'
@@ -14,70 +16,20 @@ const ROLES: { role: Role; tab: () => string; title: () => string; text: () => s
   { role: 'om', tab: () => t('Operations'), title: () => t('Operations managers'), text: () => t('People, rules, notices, agents and reports, all in one place.') },
 ]
 
-function BrandMark({ portal, big }: { portal: Portal; big?: boolean }) {
-  const logo = portal.config.brand.logo
-  return logo ? <LogoPlate src={logo} name={portal.config.brand.name} height={big ? 84 : 58} /> : <AppIcon size={big ? 64 : 44} />
-}
-
-/** A sketch of the ranking behind the headline. Bars instead of names, so it never shows anyone’s data. */
-function Preview() {
-  const [order, setOrder] = useState([0, 1, 2, 3, 4])
-  const scores = [78.4, 76.9, 75.2, 73.8, 71.5]
-  useEffect(() => {
-    const t = setInterval(() => {
-      setOrder((o) => {
-        const i = 1 + Math.floor(Math.random() * 3)
-        const n = [...o]
-        ;[n[i], n[i + 1]] = [n[i + 1]!, n[i]!]
-        return n
-      })
-    }, 2600)
-    return () => clearInterval(t)
-  }, [])
-  return (
-    <div className="preview" aria-hidden="true">
-      <div className="preview-head">
-        <div>
-          <b>{t('Studio ranking')}</b>
-          <small>{t('Updated from the sheets every minute')}</small>
-        </div>
-        <span className="preview-live">
-          <i />
-          {t('Live')}
-        </span>
-      </div>
-      <ol>
-        {order.map((row, place) => (
-          <motion.li key={row} layout transition={{ type: 'spring', stiffness: 300, damping: 30 }}>
-            <span className={`preview-rank m${place + 1}`}>{place + 1}</span>
-            <span className="preview-avatar" />
-            <span className="preview-name" style={{ width: `${46 + ((row * 17) % 30)}%` }} />
-            <b>{scores[place]!.toFixed(2)}</b>
-          </motion.li>
-        ))}
-      </ol>
-    </div>
-  )
-}
-
 function Side({ portal }: { portal: Portal }) {
   return (
     <aside className="auth-side">
       <div className="auth-logo">
-        <BrandMark portal={portal} />
-        {!portal.config.brand.logo && (
-          <span>
-            <b>{portal.config.brand.name}</b>
-            <small>{t(portal.config.brand.tagline)}</small>
-          </span>
-        )}
+        <Wordmark name={portal.config.brand.name} sub={t(portal.config.brand.tagline)} logo={portal.config.brand.logo} />
       </div>
       <div className="auth-copy">
         <h1>{t('Your stats, rank and evaluations, always up to date.')}</h1>
         <p>{t('Sign in as a dealer, team manager or operations manager. Everyone sees only what belongs to them.')}</p>
       </div>
-      <Preview />
-      <p className="auth-foot">{t('Numbers come from the studio’s Google Sheets.')}</p>
+      <div className="auth-clock">
+        <p className="cell-label">{t('Studio time, {city}', { city: t(studioCity()) })}</p>
+        <Clock />
+      </div>
     </aside>
   )
 }
@@ -100,9 +52,6 @@ export function Login({ portal }: { portal: Portal }) {
           <LangSwitch />
         </div>
         <div className="auth-card">
-          <div className="auth-icon">
-            <BrandMark portal={portal} big />
-          </div>
           <div className="role-tabs" role="tablist" aria-label={t('I am signing in as')}>
             {ROLES.map((r) => (
               <button key={r.role} role="tab" aria-selected={r.role === role} onClick={() => setRole(r.role)}>
@@ -170,6 +119,22 @@ export function Login({ portal }: { portal: Portal }) {
               </button>
             </div>
           )}
+          {portal.demoLogo && (
+            <div className="demo-box">
+              <div>
+                <b>{t('Company logo')}</b>
+                <p>{portal.config.brand.logo ? t('Saved in this browser only.') : t('Add it to see the portal in your company’s style. It stays in this browser.')}</p>
+              </div>
+              <div className="row-actions">
+                <LogoButton has={!!portal.config.brand.logo} onPick={portal.demoLogo} />
+                {portal.config.brand.logo && (
+                  <button className="icon-btn" onClick={() => portal.demoLogo!(null)} aria-label={t('Remove')}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {portal.config.demo && <p className="auth-note">{t('Everyone in the demo is made up. It resets every hour.')}</p>}
         </div>
       </section>
@@ -222,9 +187,6 @@ export function ChangePassword({ portal, name, forced, onDone }: { portal: Porta
       <Side portal={portal} />
       <section className="auth-main">
         <div className="auth-card">
-          <div className="auth-icon">
-            <BrandMark portal={portal} big />
-          </div>
           <h2>{t('Choose your password')}</h2>
           <p className="muted">{t('Hi {name}. You signed in with a temporary password. Choose your own to continue.', { name: name.split(' ')[0] })}</p>
           {form}

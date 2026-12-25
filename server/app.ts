@@ -266,7 +266,7 @@ export function createApp(config: Config) {
     res.set('Cache-Control', 'public, max-age=31536000, immutable').sendFile(file)
   })
   const logoUrl = () => store.data.brand?.logo ?? (config.brand.logoFile ? '/brand-logo' : null)
-  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: logoUrl() }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
+  app.get('/api/config', (_req, res) => void res.json({ now: Date.now(), timeZone: config.timeZone, demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: logoUrl() }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
 
   app.post('/api/login', express.json({ limit: '2kb' }), (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>

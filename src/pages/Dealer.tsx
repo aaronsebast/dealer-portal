@@ -5,7 +5,8 @@ import { luckyFor, onTarget, previousMonth, show } from '../../shared/metrics.ts
 import type { BoardRow, DealerView, MonthKey, PageKey, Profile, PublicStats, ResultKey, StaffView } from '../../shared/types.ts'
 import { month as monthText, STAT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
-import { CompareDrawer, EvaluationView, Feed, HistoryTable, HomeHero, isTarget, LuckyLedger, LuckyMath, Medal, MonthBars, Notices, STAT_ICON, StatTiles, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
+import { CompareDrawer, EvaluationView, Feed, HistoryTable, isTarget, LuckyLedger, LuckyMath, Medal, MonthBars, Notices, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
+import { ClockCell, MonthCell, ScoreCells, StatBoard, Strip } from '../ui/board.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
 
@@ -21,27 +22,31 @@ export function DealerHome({ view, month, now, act }: { view: DealerView; month:
   return (
     <div className="page-grid">
       <UrgentBar notices={view.announcements} meId={view.me.id} now={now} onRead={read} />
-      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} ranked={!off('ranking')} />
-      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} lucky={!off('lucky')} />
-      <div className="col-main">
-        {!off('evaluations') && (
-          <Card title={t('Evaluation for {month}', { month: monthText(month) })} action={<a className="link" href="#evaluations">{t('Open')}</a>}>
-            <EvaluationView evaluation={ev} compact />
-          </Card>
-        )}
-        <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
-          <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent' || n.readBy[view.me.id]).slice(0, 2)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
-        </Card>
-      </div>
-      <div className="col-side">
+      <Strip>
+        <ClockCell now={now} />
+        <ScoreCells profile={profile} month={month} months={view.months} boards={view.boards} ranked={!off('ranking')} />
+        <MonthCell month={month} />
+      </Strip>
+      <StatBoard profile={profile} month={month} months={view.months} boards={view.boards} settings={view.settings} hidden={view.hidden} />
+      <div className="columns span-all">
         {!off('ranking') && (
           <Card title={t('Top 10')} action={<a className="link" href="#ranking">{t('Full ranking')}</a>}>
             <TopTen board={view.boards[month]} meId={view.me.id} onPick={off('topStats') ? undefined : setPick} />
           </Card>
         )}
-        <Card title={t('Live updates')}>
-          <Feed events={view.feed.slice(0, 7)} now={now} />
-        </Card>
+        {!off('evaluations') && (
+          <Card title={t('Evaluation for {month}', { month: monthText(month) })} action={<a className="link" href="#evaluations">{t('Open')}</a>}>
+            <EvaluationView evaluation={ev} compact />
+          </Card>
+        )}
+        <div className="stack-side">
+          <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
+            <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent' || n.readBy[view.me.id]).slice(0, 2)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
+          </Card>
+          <Card title={t('Live updates')}>
+            <Feed events={view.feed.slice(0, 6)} now={now} />
+          </Card>
+        </div>
       </div>
       {pick && <CompareDrawer row={pick} months={view.months} settings={view.settings} onClose={() => setPick(null)} />}
     </div>
@@ -57,8 +62,11 @@ export function DealerProfile({ view, profile, month, now, children }: { view: S
   return (
     <div className="page-grid">
       {children}
-      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} self={false} />
-      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} links={false} />
+      <Strip>
+        <ScoreCells profile={profile} month={month} months={view.months} boards={view.boards} />
+        <MonthCell month={month} />
+      </Strip>
+      <StatBoard profile={profile} month={month} months={view.months} boards={view.boards} settings={view.settings} links={false} />
       <div className="col-main">
         <Trend profile={profile} months={view.months} boards={view.boards} title={t('{name}’s trend', { name: first })} selfLabel={first} />
         <Card title={t('Evaluation for {month}', { month: monthText(month) })}>
@@ -107,9 +115,6 @@ export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; m
   return (
     <div className="stat-page">
       <section className={`stat-hero ${ok === null ? '' : ok ? 'good' : 'bad'}`}>
-        <span className="stat-hero-icon" aria-hidden="true">
-          <Icon name={STAT_ICON[k]} size={26} />
-        </span>
         <div className="stat-hero-main">
           <p className="hero-label">
             {STAT[k]!()}, {monthText(month)}

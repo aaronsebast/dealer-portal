@@ -5,45 +5,50 @@ import { average, RESULT_KEYS, luckyFor, onTarget, previousMonth, show, TARGET_K
 import type { MonthKey, MonthResult, Profile, ResultKey, StaffView } from '../../shared/types.ts'
 import { LineChart } from '../ui/charts.tsx'
 import type { Portal } from '../portal.ts'
-import { Feed, TeamBars } from '../ui/blocks.tsx'
+import { Feed } from '../ui/blocks.tsx'
+import { Cell, ClockCell, MonthCell, Strip, TeamBoard, type TeamRow } from '../ui/board.tsx'
 import { EditStatsModal } from './Control.tsx'
 import { ReaderStrip } from './Sheets.tsx'
 import { Icon } from '../ui/icons.tsx'
-import { ago, Avatar, Card, Delta, Empty, Pill, SortHead } from '../ui/kit.tsx'
+import { Avatar, Card, Delta, Empty, Pill, SortHead } from '../ui/kit.tsx'
 
 const resultOf = (p: Profile, m: MonthKey) => p.results.find((r) => r.month === m)
 const offCount = (r: MonthResult | undefined, view: StaffView) => TARGET_KEYS.filter((k) => onTarget(k, r?.[k], view.settings) === false).length
 
-function Summary({ view, profiles, month, compare }: { view: StaffView; profiles: Profile[]; month: MonthKey; compare?: Profile[] }) {
+/** One line of the team board: a team, or the whole studio. */
+function teamRow(view: StaffView, id: string, name: string, note: string, members: Profile[], month: MonthKey, strong?: boolean): TeamRow {
   const prevKey = previousMonth(view.months, month)
-  const now = profiles.map((p) => resultOf(p, month)).filter((r): r is MonthResult => !!r)
-  const before = prevKey ? profiles.map((p) => resultOf(p, prevKey)).filter((r): r is MonthResult => !!r) : []
-  const avg = average(now, RESULT_KEYS)
-  const prevAvg = average(before, RESULT_KEYS)
-  const ctx = compare ? average(compare.map((p) => resultOf(p, month)).filter((r): r is MonthResult => !!r), RESULT_KEYS) : null
-  const onTargetShare = now.length ? now.filter((r) => offCount(r, view) === 0).length / now.length : 0
-  const lucky = profiles.reduce((s, p) => s + luckyFor(p.lucky, month, view.settings.luckyPerMistake).points, 0)
-  const tiles: { label: string; value: string; delta?: React.ReactNode; note?: string }[] = [
-    { label: t('Average final score'), value: show('finalScore', avg.finalScore ?? null), delta: <Delta value={avg.finalScore != null && prevAvg.finalScore != null ? avg.finalScore - prevAvg.finalScore : null} />, note: ctx ? `${t('Studio')} ${show('finalScore', ctx.finalScore ?? null)}` : undefined },
-    { label: t('Average BJ POD'), value: show('bjPod', avg.bjPod ?? null), delta: <Delta value={avg.bjPod != null && prevAvg.bjPod != null ? avg.bjPod - prevAvg.bjPod : null} better="lower" />, note: t('Target {target}', { target: `< ${show('bjPod', view.settings.targets.bjPod.value)}` }) },
-    { label: t('Average BA POD'), value: show('baPod', avg.baPod ?? null), delta: <Delta value={avg.baPod != null && prevAvg.baPod != null ? avg.baPod - prevAvg.baPod : null} better="lower" />, note: t('Target {target}', { target: `< ${show('baPod', view.settings.targets.baPod.value)}` }) },
-    { label: t('Average wheel accuracy'), value: show('wheel', avg.wheel ?? null), delta: <Delta value={avg.wheel != null && prevAvg.wheel != null ? (avg.wheel - prevAvg.wheel) * 100 : null} digits={1} suffix="%" />, note: t('Target {target}', { target: `> ${show('wheel', view.settings.targets.wheel.value)}` }) },
-    { label: t('Dealers on every target'), value: `${Math.round(onTargetShare * 100)}%`, note: t('{a} of {b}', { a: now.filter((r) => offCount(r, view) === 0).length, b: now.length }) },
-    { label: t('Table hours'), value: `${Math.round(total(now, 'hours')).toLocaleString('en-GB')} h`, note: t('{m} mistakes counted, {l} lucky points', { m: total(now, 'mistakes'), l: lucky }) },
-  ]
+  const at = (m: MonthKey) => members.map((p) => resultOf(p, m)).filter((r): r is MonthResult => !!r)
+  const now = at(month)
+  return {
+    id,
+    name,
+    note,
+    dealers: members.length,
+    avg: average(now, RESULT_KEYS),
+    before: prevKey ? average(at(prevKey), RESULT_KEYS) : {},
+    onTarget: now.filter((r) => offCount(r, view) === 0).length,
+    mistakes: total(now, 'mistakes'),
+    hours: total(now, 'hours'),
+    strong,
+  }
+}
+
+/** Clock, average score, how many are on target, and what is left of the month. */
+function ManagerStrip({ row, month, now, label }: { row: TeamRow; month: MonthKey; now: number; label: string }) {
+  const avg = row.avg.finalScore ?? null
+  const before = row.before.finalScore ?? null
   return (
-    <div className="summary">
-      {tiles.map((tile) => (
-        <article key={tile.label} className="stat">
-          <h3>{tile.label}</h3>
-          <p>{tile.value}</p>
-          <footer>
-            {tile.delta}
-            {tile.note && <span>{tile.note}</span>}
-          </footer>
-        </article>
-      ))}
-    </div>
+    <Strip>
+      <ClockCell now={now} />
+      <Cell label={label} foot={<><Delta value={avg !== null && before !== null ? avg - before : null} /> {t('since last month')}</>}>
+        <span className="cell-huge">{show('finalScore', avg)}</span>
+      </Cell>
+      <Cell label={t('Dealers on every target')} foot={t('{a} of {b}', { a: row.onTarget, b: row.dealers })}>
+        <span className="cell-huge">{row.dealers ? Math.round((row.onTarget / row.dealers) * 100) : 0}%</span>
+      </Cell>
+      <MonthCell month={month} />
+    </Strip>
   )
 }
 
@@ -178,12 +183,12 @@ export function TeamOverview({ view, month, now }: { view: StaffView; month: Mon
   const members = view.profiles.filter((p) => p.person.teamId === team.id && p.person.active)
   const all = view.profiles.filter((p) => p.person.active)
   const ids = new Set(members.map((m) => m.person.id))
+  const mine = teamRow(view, team.id, team.name, t('{n} dealers', { n: members.length }), members, month, true)
   const oldest = [...view.months].reverse()
   return (
     <div className="page-grid">
-      <div className="span-all">
-        <Summary view={view} profiles={members} month={month} compare={all} />
-      </div>
+      <ManagerStrip row={mine} month={month} now={now} label={t('Average final score, {team}', { team: team.name })} />
+      <TeamBoard view={view} rows={[mine, teamRow(view, 'all', t('Whole studio'), t('{n} dealers', { n: all.length }), all, month)]} />
       <Card title={t('{team} against the studio', { team: team.name })} className="wide">
         <LineChart
           labels={oldest.map((m) => monthText(m, true))}
@@ -210,11 +215,8 @@ export function TeamOverview({ view, month, now }: { view: StaffView; month: Mon
 
 export function StudioOverview({ view, month, now }: { view: StaffView; month: MonthKey; now: number }) {
   const all = view.profiles.filter((p) => p.person.active)
-  const teams = view.teams.map((tm) => {
-    const members = all.filter((p) => p.person.teamId === tm.id)
-    const results = members.map((p) => resultOf(p, month)).filter((r): r is MonthResult => !!r)
-    return { team: tm, members, avg: average(results, RESULT_KEYS).finalScore ?? null }
-  })
+  const studio = teamRow(view, 'all', t('Whole studio'), t('{n} dealers', { n: all.length }), all, month, true)
+  const teams = view.teams.map((tm) => teamRow(view, tm.id, tm.name, view.people.find((p) => p.id === tm.managerId)?.name ?? t('no manager'), all.filter((p) => p.person.teamId === tm.id), month))
   const sync = view.sync
   const failing = sync ? Object.values(sync.sheets).filter((x) => x.problems.length).length + sync.problems.length : 0
   const alerts = (view.alerts ?? []).filter((a) => !a.resolved).length
@@ -230,25 +232,16 @@ export function StudioOverview({ view, month, now }: { view: StaffView; month: M
   const oldest = [...view.months].reverse()
   return (
     <div className="page-grid">
-      <div className="span-all">
-        <Summary view={view} profiles={all} month={month} />
-      </div>
-      <div className="col-main">
-        <Card title={t('Average final score by team')}>
-          <TeamBars
-            rows={teams.map((row) => ({ label: row.team.name, value: row.avg, note: `${t('{n} dealers', { n: row.members.length })}, ${view.people.find((p) => p.id === row.team.managerId)?.name ?? t('no manager')}` }))}
-            format={(n) => n.toFixed(2)}
-            label={t('Average final score by team')}
-          />
-        </Card>
-        <Card title={t('Studio trend')}>
-          <LineChart labels={oldest.map((m) => monthText(m, true))} series={[{ name: t('Studio average'), tone: 'top', values: avgTrend(all, view.months) }]} format={(n) => n.toFixed(2)} label={t('Studio average final score by month')} />
-        </Card>
+      <ManagerStrip row={studio} month={month} now={now} label={t('Average final score, studio')} />
+      <TeamBoard view={view} rows={[...teams, studio]} />
+      <div className="columns span-all">
         <Card title={t('Dealers off target')} action={<a className="link" href="#dealers">{t('All dealers')}</a>}>
           <Attention view={view} profiles={all} month={month} />
         </Card>
-      </div>
-      <div className="col-side">
+        <Card title={t('Latest changes')}>
+          <Feed events={view.feed.slice(0, 9)} now={now} names />
+        </Card>
+        <div className="stack-side">
         <Card title={t('Google Sheets')} action={<a className="link" href="#sync">{t('Details')}</a>}>
           <ReaderStrip view={view} now={now} />
         </Card>
@@ -270,10 +263,11 @@ export function StudioOverview({ view, month, now }: { view: StaffView; month: M
             <Empty icon="check" title={t('Nothing is waiting for you')} />
           )}
         </Card>
-        <Card title={t('Latest changes')}>
-          <Feed events={view.feed.slice(0, 8)} now={now} names />
-        </Card>
+        </div>
       </div>
+      <Card title={t('Studio trend')} className="span-all">
+        <LineChart labels={oldest.map((m) => monthText(m, true))} series={[{ name: t('Studio average'), tone: 'top', values: avgTrend(all, view.months) }]} format={(n) => n.toFixed(2)} label={t('Studio average final score by month')} />
+      </Card>
     </div>
   )
 }

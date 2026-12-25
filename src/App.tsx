@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DealerView, FeedEvent, LockedView, MonthKey, PageKey, ResultKey, StaffView, View } from '../shared/types.ts'
 import { month as monthText, t, useLang } from './i18n.ts'
-import { rowFor } from './insights.ts'
 import { Account, Activity, LuckyAdmin, People, Rules } from './pages/Admin.tsx'
 import { AgentsPage, NoticesPage, ReportsPage } from './pages/Control.tsx'
 import { DealerControl } from './pages/DealerControl.tsx'
@@ -13,9 +12,11 @@ import { SheetsPage } from './pages/Sheets.tsx'
 import { Directory, StudioOverview, TeamOverview } from './pages/Staff.tsx'
 import { usePortal, type Portal } from './portal.ts'
 import { useTheme } from './theme.ts'
-import { feedText, Medal } from './ui/blocks.tsx'
+import { feedText } from './ui/blocks.tsx'
+import { Clock } from './ui/board.tsx'
 import { Loading, Wordmark } from './ui/Brand.tsx'
 import { Icon, type IconName } from './ui/icons.tsx'
+import { matchLogo } from './ui/logo.ts'
 import { LangSwitch } from './ui/LangSwitch.tsx'
 import { ago, Avatar, Empty, Toasts, useNow, useToast } from './ui/kit.tsx'
 
@@ -347,10 +348,7 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
   const dealerId = route.startsWith('dealer-') ? route.slice(7) : null
   const profile = dealerId && staff ? staff.profiles.find((p) => p.person.id === dealerId) : null
   const item = items.find((n) => n.route === route) ?? (dealerId ? { route, label: () => t('Dealers'), icon: 'users' as const, month: true } : items[0]!)
-  const first = view.me.name.split(' ')[0]
-  const board = view.boards[month]
   const stale = !view.syncedAt || now - view.syncedAt > 3 * 60_000
-  const hour = new Date(now).getHours()
 
   let heading = item.label()
   let sub: React.ReactNode = null
@@ -359,32 +357,18 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
     heading = profile.person.name
     sub = `${profile.person.id}${profile.teamName ? `, ${profile.teamName}` : ''}. ${t('Full profile, including evaluations and lucky points.')}`
   } else if (route === 'home' && view.role === 'dealer') {
-    const me = rowFor(board, view.me.id)
-    heading = hour < 12 ? t('Good morning, {name}', { name: first }) : hour < 18 ? t('Good afternoon, {name}', { name: first }) : t('Good evening, {name}', { name: first })
-    sub = (
-      <>
-        {view.me.id}
-        {view.teamName ? `, ${view.teamName}` : ''}.{' '}
-        {me ? (
-          <span className="sub-rank">
-            {me.rank <= 3 && <Medal rank={me.rank} size={18} delay={0.6} />}
-            {t('Rank {rank} of {n} in {month}.', { rank: me.rank, n: board!.ranked, month: monthText(month) })}
-          </span>
-        ) : view.hidden.includes('ranking') ? null : (
-          t('No final score yet for this month.')
-        )}
-      </>
-    )
+    heading = view.me.name
+    sub = `${view.me.id}${view.teamName ? `, ${view.teamName}` : ''}`
   } else if (route === 'home' && view.role === 'tm') {
-    heading = t('Welcome, {name}', { name: first })
-    sub = t('{team}. Your team’s numbers for {month}, live from the sheets.', { team: view.teamName ?? t('No team yet'), month: monthText(month) })
+    heading = view.teamName ?? t('No team yet')
+    sub = t('Your team’s numbers for {month}, live from the sheets.', { month: monthText(month) })
     actions = [
       { label: t('Post to my team'), href: '#notices', icon: 'megaphone', primary: true },
       { label: t('All dealers'), href: '#dealers', icon: 'users' },
     ]
   } else if (route === 'home' && view.role === 'om') {
-    heading = t('Welcome, {name}', { name: first })
-    sub = t('The whole studio for {month}. {n} dealers in {teams} teams.', { month: monthText(month), n: staff!.profiles.filter((p) => p.person.active).length, teams: view.teams.length })
+    heading = t('Studio overview')
+    sub = t('{month}. {n} dealers in {teams} teams.', { month: monthText(month), n: staff!.profiles.filter((p) => p.person.active).length, teams: view.teams.length })
     actions = [
       { label: t('Send a notice'), href: '#notices', icon: 'megaphone', primary: true },
       { label: t('Reports'), href: '#reports', icon: 'chart' },
@@ -438,9 +422,9 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
         {t('Skip to content')}
       </a>
       <aside className="sidebar" aria-label={t('Main menu')}>
-        <div className="side-top">
+        <div className={`side-top${view.brandLogo ? ' has-logo' : ''}`}>
           <a href="#home" className="side-brand" aria-label={`${portal.config.brand.name}, ${t('Home')}`}>
-            <Wordmark name={portal.config.brand.name} logo={view.brandLogo} sub={view.role === 'dealer' ? t('Dealer portal') : view.role === 'tm' ? t('Manager portal') : t('Admin portal')} />
+            <Wordmark name={portal.config.brand.name} logo={view.brandLogo} sub={view.role === 'dealer' ? (view.brandLogo ? t('Dealer portal') : t(portal.config.brand.tagline)) : view.role === 'tm' ? t('Manager portal') : t('Admin portal')} />
           </a>
           <button className="icon-btn side-close" onClick={() => setMenu(false)} aria-label={t('Close menu')}>
             <Icon name="close" />
@@ -471,7 +455,7 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
             <b>{item.label()}</b>
             <span className={`live ${portal.status === 'live' && !stale ? 'on' : 'off'}`} title={t('Sheets synced {ago}', { ago: ago(view.syncedAt, now) })}>
               <i aria-hidden="true" />
-              {portal.status !== 'live' ? t('Reconnecting') : stale ? t('Sync paused') : t('Live')}
+              <span className="live-text">{portal.status !== 'live' ? t('Reconnecting') : stale ? t('Sync paused') : t('Live')}</span>
             </span>
           </p>
           <button className="search-btn" onClick={() => setPalette(true)}>
@@ -480,6 +464,7 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
             <kbd>Ctrl K</kbd>
           </button>
           <div className="top-tools">
+            {route !== 'home' && <Clock compact />}
             <LangSwitch compact />
             <button className="icon-btn search-icon" onClick={() => setPalette(true)} aria-label={t('Search')}>
               <Icon name="search" />
@@ -574,6 +559,7 @@ function Root() {
   const { view, status } = portal
   const [intro, setIntro] = useState(true)
   const logo = (view && 'brandLogo' in view ? view.brandLogo : null) ?? portal.config.brand.logo ?? null
+  useEffect(() => void matchLogo(logo), [logo])
   useEffect(() => {
     const timer = setTimeout(() => setIntro(false), logo ? 1700 : 1300)
     return () => clearTimeout(timer)

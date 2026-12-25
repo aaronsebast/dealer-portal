@@ -8,31 +8,26 @@ import { CompareDrawer, Medal, RankMark } from '../ui/blocks.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Avatar, Card, Empty, Num } from '../ui/kit.tsx'
 
-const ORDER = [1, 0, 2]
 const fmt2 = (n: number) => n.toFixed(2)
 
-function Podium({ rows, meId, onPick }: { rows: BoardRow[]; meId?: string; onPick: (r: BoardRow) => void }) {
+/** The top three side by side, first place first. */
+function Leaders({ rows, meId, onPick }: { rows: BoardRow[]; meId?: string; onPick: (r: BoardRow) => void }) {
   return (
-    <ol className="podium" aria-label={t('Top three')}>
-      {ORDER.map((i) => {
-        const r = rows[i]
-        if (!r) return <li key={i} className="podium-empty" />
-        const delay = 0.15 * (2 - i)
-        return (
-          <motion.li key={r.id} className={`place p${r.rank}${r.id === meId ? ' me' : ''}`} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.7, ease: [0.16, 1, 0.3, 1] }}>
-            <button onClick={() => onPick(r)} aria-label={t('{name}, rank {rank}. See their stats', { name: r.name, rank: r.rank })}>
-              <Medal rank={r.rank} size={i === 0 ? 50 : 40} delay={delay + 0.35} />
-              <Avatar name={r.name} size={i === 0 ? 58 : 48} me={r.id === meId} />
+    <ol className="top3" aria-label={t('Top three')}>
+      {rows.slice(0, 3).map((r, i) => (
+        <motion.li key={r.id} className={`l${r.rank}${r.id === meId ? ' me' : ''}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 * i, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
+          <button onClick={() => onPick(r)} aria-label={t('{name}, rank {rank}. See their stats', { name: r.name, rank: r.rank })}>
+            <Medal rank={r.rank} size={38} delay={0.15 + 0.12 * i} />
+            <span className="who">
               <b>{r.name}</b>
               <small>{r.id === meId ? t('You') : (r.teamName ?? '')}</small>
-              <span className="place-score">
-                <Num value={r.stats.finalScore!} format={fmt2} />
-              </span>
-            </button>
-            <motion.span className="plinth" initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ delay: delay + 0.15, duration: 0.8, ease: [0.16, 1, 0.3, 1] }} />
-          </motion.li>
-        )
-      })}
+            </span>
+            <span className="leader-score">
+              <Num value={r.stats.finalScore!} format={fmt2} />
+            </span>
+          </button>
+        </motion.li>
+      ))}
     </ol>
   )
 }
@@ -94,7 +89,7 @@ export function Ranking({ view, month }: { view: View; month: MonthKey }) {
   )
   return (
     <div className="ranking">
-      <Podium rows={board.rows} meId={meId} onPick={(r) => canOpen(r) && setPick(r)} />
+      <Leaders rows={board.rows} meId={meId} onPick={(r) => canOpen(r) && setPick(r)} />
       <Card
         title={staff ? t('All {n} ranked dealers', { n: board.ranked }) : t('Top 10 for {month}', { month: monthText(month) })}
         action={

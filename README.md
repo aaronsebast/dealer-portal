@@ -9,7 +9,7 @@ This is an independent project. It ships with no company branding and a demo of 
 The whole portal works in **English, Latvian and Russian**. Anyone can switch language at any time from the top bar or the sign-in page, and the choice is remembered on that device. Purple (default) and light modes.
 
 **Dealers** (view only, last 3 months)
-- **Home**: an urgent notice bar in red until they mark it as read, final score and rank (with a medal for 1st to 3rd), and six tiles: Blackjack POD, Baccarat POD, wheel accuracy, mistakes, total mistakes and lucky points. POD and wheel tiles turn green inside their target and red outside it, on their own as the numbers change.
+- **Home**: an urgent notice bar in red until they mark it as read, a studio clock to the millisecond, final score, rank and the time left in the month. Below it, one table with every stat in its own column: now, on or off target, the target, the change, the last two months and the top 10 average. On phones and small tablets the same table turns on its side. POD and wheel figures turn green inside their target and red outside it, on their own as the numbers change.
 - **A page for each stat** (final score, BJ POD, BA POD, wheel, mistakes): this month against the two before, the target line, and the top 10 average.
 - **Lucky points** written out as a sum: points ÷ 24 = mistakes cleared, then mistakes − cleared = total mistakes. Example: 48 points and 5 mistakes leave 3.
 - **Evaluations**: every section and item, the team manager's comment, and any photos the team manager put in the evaluation tab (none, one or several), with a full-screen viewer.
@@ -37,7 +37,7 @@ The agents are rules written in code, not a chatbot, so the same sheet always gi
 
 ## Company logo
 
-An operations manager uploads the logo under **Rules and logo**. It appears in the sidebar on a plate in the logo's own background colour, on the sign-in page, and on a black loading screen. In the in-browser demo the logo stays in that browser only. The repository and the public demo ship without any company logo; upload it only on the company's own approved deployment.
+An operations manager uploads the logo under **Rules and logo**. Its empty margins are cut off, and the sidebar band, sign-in page and loading screen take the logo's own background colour, so no edge shows. In the in-browser demo it can also be added on the sign-in page, and stays in that browser only. The repository and the public demo ship without any company logo; upload it only on the company's own approved deployment.
 
 ## Try the demo
 

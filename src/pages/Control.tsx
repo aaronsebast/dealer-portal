@@ -5,7 +5,7 @@ import { AGENT_IDS, AGENT_INFO } from '../../shared/agents.ts'
 import { luckyFor, show } from '../../shared/metrics.ts'
 import type { AgentId, Alert, MonthKey, Profile, ResultKey, StaffView, View } from '../../shared/types.ts'
 import { ago, plural, dateText, month as monthText, STAT, STAT_SHORT, t, timeText } from '../i18n.ts'
-import { LogoPlate } from '../ui/Brand.tsx'
+import { LogoButton, LogoPlate } from '../ui/Brand.tsx'
 import { Notices } from '../ui/blocks.tsx'
 import { Icon, type IconName } from '../ui/icons.tsx'
 import { Button, Card, Empty, Field, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
@@ -553,28 +553,13 @@ export function EditStatsModal({ view, profile, month, act, onClose }: { view: S
 
 export function BrandCard({ view, act, name }: { view: StaffView; act: Act; name: string }) {
   const { run, busy, error } = useRun(act)
-  const [local, setLocal] = useState<string | null>(null)
-  const pick = (file: File | undefined) => {
-    if (!file) return
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return setLocal('bad-type')
-    if (file.size > 1_500_000) return setLocal('too-big')
-    const reader = new FileReader()
-    reader.onload = () => void run({ type: 'brand.logo', logo: String(reader.result) }, t('Logo saved. It shows everywhere now.')).then(() => setLocal(null))
-    reader.readAsDataURL(file)
-  }
   return (
     <Card title={t('Company logo')} className="brand-card">
-      <p className="muted small">{t('Shown in the sidebar, on the sign-in page and on the loading screen. A logo on a dark background looks best. PNG, JPG or WebP, up to 1.5 MB.')}</p>
+      <p className="muted small">{t('Shown in the sidebar, on the sign-in page and on the loading screen. Empty margins are cut off, and everything around the logo takes its background colour.')}</p>
       <div className="brand-preview">{view.brandLogo ? <LogoPlate src={view.brandLogo} name={name} height={72} /> : <span className="muted">{t('No logo yet. The portal’s own mark is used.')}</span>}</div>
-      {local === 'bad-type' && <ErrorLine error={t('Use a PNG, JPG or WebP picture.')} />}
-      {local === 'too-big' && <ErrorLine error={t('That picture is over 1.5 MB.')} />}
       <ErrorLine error={error} />
       <div className="row-actions">
-        <label className={`btn secondary${busy ? ' busy' : ''}`}>
-          <Icon name="image" size={17} />
-          <span>{view.brandLogo ? t('Replace logo') : t('Upload logo')}</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
-        </label>
+        <LogoButton has={!!view.brandLogo} busy={busy} onPick={(logo) => void run({ type: 'brand.logo', logo }, t('Logo saved. It shows everywhere now.'))} />
         {view.brandLogo && (
           <Button kind="ghost" icon="trash" onClick={() => run({ type: 'brand.logo', logo: null }, t('Logo removed'))}>
             {t('Remove')}

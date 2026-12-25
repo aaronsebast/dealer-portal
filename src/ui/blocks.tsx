@@ -1,13 +1,12 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { noticeFor } from '../../shared/actions.ts'
-import { luckyFor, METRICS, onTarget, previousMonth, show, TARGET_KEYS } from '../../shared/metrics.ts'
+import { METRICS, onTarget, show, TARGET_KEYS } from '../../shared/metrics.ts'
 import type { Announcement, Board, BoardRow, EvalImage, Evaluation, FeedEvent, MonthKey, MonthResult, Person, Profile, PublicStats, ResultKey, Settings, TargetKey } from '../../shared/types.ts'
 import { ago, dateText, month as monthText, plural, sheetWord, STAT, STAT_SHORT, t } from '../i18n.ts'
-import { rowFor } from '../insights.ts'
-import { Bars, Gauge, LineChart, Ring, type Series } from './charts.tsx'
+import { LineChart, Ring, type Series } from './charts.tsx'
 import { Icon, type IconName } from './icons.tsx'
-import { Avatar, Card, Delta, Drawer, Empty, Num, Pill, Segmented, useFlash } from './kit.tsx'
+import { Avatar, Card, Drawer, Empty, Num, Pill, Segmented } from './kit.tsx'
 
 const fmt2 = (n: number) => n.toFixed(2)
 export const isTarget = (k: ResultKey): k is TargetKey => (TARGET_KEYS as ResultKey[]).includes(k)
@@ -32,47 +31,37 @@ export const STAT_ICON: Record<ResultKey, IconName> = {
 /* ── Medals ─────────────────────────────────────────────── */
 
 const MEDAL: Record<1 | 2 | 3, [string, string, string]> = {
-  1: ['#FFF1B0', '#E7B93E', '#9C6E12'],
-  2: ['#FFFFFF', '#C9CDD6', '#7D8290'],
-  3: ['#FFD9B5', '#CC8547', '#7F461C'],
+  1: ['#F3DC98', '#D4AF37', '#A47C1B'],
+  2: ['#F1F2F5', '#BEC2CB', '#878C99'],
+  3: ['#E7B88F', '#B87642', '#83502A'],
 }
 
-/** Gold, silver and bronze for the top three. Swings in, then catches the light now and then. */
-export function Medal({ rank, size = 34, delay = 0 }: { rank: number; size?: number; delay?: number }) {
+/** Gold, silver and bronze for the top three: a struck metal disc that catches the light now and then. */
+export function Medal({ rank, size = 26, delay = 0 }: { rank: number; size?: number; delay?: number }) {
   const id = useId().replace(/:/g, '')
   if (rank < 1 || rank > 3) return null
   const [hi, mid, lo] = MEDAL[rank as 1 | 2 | 3]
   const name = rank === 1 ? t('Gold medal') : rank === 2 ? t('Silver medal') : t('Bronze medal')
   return (
-    <motion.span
-      className={`medal m${rank}`}
-      style={{ width: size, height: size * 1.25 }}
-      initial={{ y: -10, rotate: -18, opacity: 0 }}
-      animate={{ y: 0, rotate: 0, opacity: 1 }}
-      transition={{ type: 'spring', stiffness: 240, damping: 11, delay }}
-      role="img"
-      aria-label={`${name}, ${t('rank {n}', { n: rank })}`}
-    >
-      <svg viewBox="0 0 40 50" aria-hidden="true">
+    <motion.span className="medal" style={{ width: size, height: size }} initial={{ opacity: 0, rotateY: 90 }} animate={{ opacity: 1, rotateY: 0 }} transition={{ duration: 0.6, delay, ease: [0.16, 1, 0.3, 1] }} role="img" aria-label={`${name}, ${t('rank {n}', { n: rank })}`}>
+      <svg viewBox="0 0 40 40" aria-hidden="true">
         <defs>
-          <radialGradient id={`g${id}`} cx="36%" cy="30%" r="75%">
+          <linearGradient id={`g${id}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor={hi} />
-            <stop offset=".55" stopColor={mid} />
+            <stop offset=".5" stopColor={mid} />
             <stop offset="1" stopColor={lo} />
-          </radialGradient>
+          </linearGradient>
           <clipPath id={`c${id}`}>
-            <circle cx="20" cy="31" r="14.5" />
+            <circle cx="20" cy="20" r="19" />
           </clipPath>
         </defs>
-        <path d="M11 0h8l4.5 17h-8z" className="ribbon-a" />
-        <path d="M29 0h-8l-4.5 17h8z" className="ribbon-b" />
-        <circle cx="20" cy="31" r="15" fill={`url(#g${id})`} stroke={lo} strokeWidth="1.2" />
-        <circle cx="20" cy="31" r="11" fill="none" stroke={hi} strokeOpacity=".75" strokeWidth=".9" strokeDasharray="1.6 1.6" />
-        <text x="20" y="35.4" textAnchor="middle" fontSize="12.5" fontWeight="800" fill={lo}>
+        <circle cx="20" cy="20" r="19" fill={`url(#g${id})`} />
+        <circle cx="20" cy="20" r="15.5" fill="none" stroke={lo} strokeOpacity=".55" />
+        <text x="20" y="26" textAnchor="middle" fontSize="17" fontWeight="700" fill="#2a1a10">
           {rank}
         </text>
         <g clipPath={`url(#c${id})`}>
-          <motion.rect y="10" width="7" height="44" fill="#fff" opacity=".6" transform="skewX(-20)" initial={{ x: -10 }} animate={{ x: [-10, 56] }} transition={{ delay: delay + 0.8, duration: 1.1, repeat: Infinity, repeatDelay: 4.2, ease: 'easeInOut' }} />
+          <motion.rect y="-6" width="6" height="54" fill="#fff" opacity=".45" transform="skewX(-20)" initial={{ x: -12 }} animate={{ x: [-12, 66] }} transition={{ delay: delay + 1, duration: 1.1, repeat: Infinity, repeatDelay: 7, ease: 'easeInOut' }} />
         </g>
       </svg>
     </motion.span>
@@ -126,143 +115,6 @@ export function UrgentBar({ notices, meId, now, onRead }: { notices: Announcemen
         </motion.section>
       )}
     </AnimatePresence>
-  )
-}
-
-/* ── Home: score, rank and tiles ────────────────────────── */
-
-export function HomeHero({ profile, month, months, boards, self = true, ranked = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; boards: Record<MonthKey, Board>; self?: boolean; ranked?: boolean }) {
-  const r = profile.results.find((x) => x.month === month)
-  const prevKey = previousMonth(months, month)
-  const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
-  const board = boards[month]
-  const me = rowFor(board, profile.person.id)
-  const ahead = me ? ([...(board?.rows ?? [])].reverse().find((x) => x.rank < me.rank) ?? null) : null
-  const recent = [...months].sort().filter((m) => m <= month).slice(-3)
-  const values = recent.map((m) => profile.results.find((x) => x.month === m)?.finalScore ?? null)
-  const top = Math.max(1, ...values.map((v) => v ?? 0))
-  const flash = useFlash(r?.finalScore)
-  return (
-    <section className={`hero span-all${ranked ? '' : ' two'}${flash ? ' flash' : ''}`} aria-label={t('Final score and rank')}>
-      <svg className="hero-art" viewBox="0 0 200 200" aria-hidden="true">
-        {[96, 78, 60, 34].map((c) => (
-          <circle key={c} cx="100" cy="100" r={c} />
-        ))}
-        {Array.from({ length: 37 }, (_, i) => (
-          <line key={i} x1="100" y1="22" x2="100" y2="40" transform={`rotate(${(i * 360) / 37} 100 100)`} />
-        ))}
-      </svg>
-      <div className="hero-block">
-        <p className="hero-label">
-          {t('Final score')}, {monthText(month)}
-        </p>
-        <p className="hero-score">{r?.finalScore != null ? <Num value={r.finalScore} format={fmt2} /> : <span className="hero-none">{t('Not scored yet')}</span>}</p>
-        {prevKey && (
-          <p className="hero-foot">
-            <Delta value={r?.finalScore != null && prev?.finalScore != null ? r.finalScore - prev.finalScore : null} /> {t('since {month}', { month: monthText(prevKey, true) })}
-          </p>
-        )}
-      </div>
-      {ranked && <div className="hero-block">
-        <p className="hero-label">{self ? t('Your rank') : t('Rank in the studio')}</p>
-        <div className="hero-rank">
-          {me && me.rank <= 3 && <Medal rank={me.rank} size={46} delay={0.3} />}
-          <b>{me ? me.rank : '–'}</b>
-          <span>{t('of {n}', { n: board?.ranked ?? 0 })}</span>
-        </div>
-        <p className="hero-foot">
-          {me?.rank === 1
-            ? (self ? t('You are first in the studio') : t('First in the studio'))
-            : ahead && me
-              ? t('{gap} points to rank {rank}', { gap: fmt2(ahead.stats.finalScore! - me.stats.finalScore!), rank: ahead.rank })
-              : me && me.rank <= 10
-                ? t('Inside the top 10')
-                : ''}
-        </p>
-      </div>}
-      <div className="hero-block hero-months">
-        <p className="hero-label">{t('Last 3 months')}</p>
-        <ol>
-          {recent.map((m, i) => (
-            <li key={m} className={m === month ? 'now' : ''}>
-              <small className="col-val">{values[i] === null ? '–' : fmt2(values[i]!)}</small>
-              <span className="col">
-                <motion.i initial={{ scaleY: 0 }} animate={{ scaleY: values[i] ? values[i]! / top : 0 }} transition={{ duration: 0.7, delay: i * 0.08 }} />
-              </span>
-              <small>{monthText(m, true)}</small>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </section>
-  )
-}
-
-const RANGE: Record<TargetKey, (target: number) => [number, number]> = {
-  bjPod: (v) => [v * 0.84, v * 1.16],
-  baPod: (v) => [v * 0.86, v * 1.14],
-  wheel: () => [0, 1],
-}
-
-/** One number on the home page. Green inside the target, red outside it. Opens the stat's own page. */
-export function StatTile({ k, value, prev, settings, href, note, delay = 0 }: { k: ResultKey | 'lucky'; value: number | null; prev?: number | null; settings: Settings; href?: string | null; note?: string; delay?: number }) {
-  const target = k !== 'lucky' && isTarget(k)
-  const ok = target ? onTarget(k, value, settings) : null
-  const tone = ok === null ? (k === 'lucky' ? 'gold' : 'plain') : ok ? 'good' : 'bad'
-  const label = k === 'lucky' ? t('Lucky points') : STAT[k]!()
-  const icon: IconName = k === 'lucky' ? 'clover' : STAT_ICON[k]
-  const flash = useFlash(value)
-  const format = (n: number) => (k === 'lucky' ? String(Math.round(n)) : show(k, n))
-  return (
-    <motion.a href={href ?? undefined} className={`tile ${tone}${href ? '' : ' static'}${flash ? ' flash' : ''}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
-      <header>
-        <span className="tile-icon">
-          <Icon name={icon} size={17} />
-        </span>
-        <span className="tile-label">{label}</span>
-      </header>
-      <div className="tile-main">
-        <p className="tile-value">{value === null ? '–' : <Num value={value} format={format} />}</p>
-        {ok !== null && (
-          <span className={`chip ${tone}`}>
-            <Icon name={ok ? 'check' : 'alert'} size={12} />
-            {ok ? t('On target') : t('Off target')}
-          </span>
-        )}
-      </div>
-      {target && (() => {
-        const tg = settings.targets[k]
-        const [min, max] = RANGE[k](tg.value)
-        return <Gauge value={value} target={tg.value} better={tg.better} min={min} max={max} label={`${label} ${value === null ? '–' : format(value)}, ${targetLabel(k, settings)}`} />
-      })()}
-      <footer>
-        <span>{target ? t('Target {target}', { target: targetLabel(k, settings) }) : note}</span>
-        {k !== 'lucky' && prev !== undefined && (
-          <Delta value={value !== null && prev !== null ? (value - prev) * (k === 'wheel' ? 100 : 1) : null} digits={k === 'mistakes' || k === 'totalMistakes' ? 0 : k === 'wheel' ? 1 : 2} better={METRICS[k].better ?? 'higher'} suffix={k === 'wheel' ? '%' : ''} />
-        )}
-      </footer>
-    </motion.a>
-  )
-}
-
-/** The six tiles a dealer sees first. */
-export function StatTiles({ profile, month, months, settings, links = true, lucky: showLucky = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; settings: Settings; links?: boolean; lucky?: boolean }) {
-  const r = profile.results.find((x) => x.month === month)
-  const prevKey = previousMonth(months, month)
-  const p = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
-  const lucky = luckyFor(profile.lucky, month, settings.luckyPerMistake)
-  const v = (k: ResultKey) => r?.[k] ?? null
-  const pv = (k: ResultKey) => (prevKey ? (p?.[k] ?? null) : undefined)
-  const link = (page: string) => (links ? `#${page}` : null)
-  return (
-    <div className={`tiles span-all${showLucky ? '' : ' five'}`}>
-      <StatTile k="bjPod" value={v('bjPod')} prev={pv('bjPod')} settings={settings} href={link('stat-bjPod')} delay={0.02} />
-      <StatTile k="baPod" value={v('baPod')} prev={pv('baPod')} settings={settings} href={link('stat-baPod')} delay={0.06} />
-      <StatTile k="wheel" value={v('wheel')} prev={pv('wheel')} settings={settings} href={link('stat-wheel')} delay={0.1} />
-      <StatTile k="mistakes" value={v('mistakes')} prev={pv('mistakes')} settings={settings} href={link('stat-mistakes')} note={t('All this month')} delay={0.14} />
-      <StatTile k="totalMistakes" value={v('totalMistakes')} prev={pv('totalMistakes')} settings={settings} href={link('stat-mistakes')} note={showLucky && lucky.cleared ? `${v('mistakes') ?? '–'} − ${lucky.cleared} ${t('cleared')}` : t('After lucky points')} delay={0.18} />
-      {showLucky && <StatTile k="lucky" value={lucky.points} settings={settings} href={link('lucky')} note={lucky.cleared ? t('{n} mistakes cleared', { n: lucky.cleared }) : t('{n} more to clear one mistake', { n: lucky.toNext })} delay={0.22} />}
-    </div>
   )
 }
 
@@ -829,8 +681,4 @@ export function Trend({ profile, months, boards, title, selfLabel }: { profile: 
       {METRICS[key].better === 'lower' && <p className="chart-note">{t('Lower is better for {stat}.', { stat: STAT[key]!() })}</p>}
     </Card>
   )
-}
-
-export function TeamBars({ rows, format, label }: { rows: { label: string; value: number | null; note?: string; highlight?: boolean }[]; format: (n: number) => string; label: string }) {
-  return <Bars rows={rows} format={format} label={label} />
 }

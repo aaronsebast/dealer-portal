@@ -57,7 +57,7 @@ export function Pill({ tone = 'neutral', children, icon }: { tone?: 'good' | 'ba
 
 export function Avatar({ name, size = 36, me }: { name: string; size?: number; me?: boolean }) {
   return (
-    <span className={`avatar${me ? ' me' : ''}`} data-tone={me ? undefined : [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 6} style={{ width: size, height: size, fontSize: size * 0.38 }} aria-hidden="true">
+    <span className={`avatar${me ? ' me' : ''}`} style={{ width: size, height: size, fontSize: size * 0.38 }} aria-hidden="true">
       {initials(name)}
     </span>
   )
@@ -90,11 +90,11 @@ export function Num({ value, format }: { value: number; format: (n: number) => s
   return <span ref={ref}>{format(last.current)}</span>
 }
 
-export function Delta({ value, digits = 2, suffix = '', better = 'higher' }: { value: number | null; digits?: number; suffix?: string; better?: 'higher' | 'lower' }) {
+export function Delta({ value, digits = 2, suffix = '', better = 'higher' }: { value: number | null; digits?: number; suffix?: string; better?: 'higher' | 'lower' | 'none' }) {
   if (value === null || Math.abs(value) < 10 ** -digits / 2) return <span className="delta flat">{t('No change')}</span>
-  const good = better === 'higher' ? value > 0 : value < 0
+  const tone = better === 'none' ? 'even' : (better === 'higher') === value > 0 ? 'good' : 'bad'
   return (
-    <span className={`delta ${good ? 'good' : 'bad'}`}>
+    <span className={`delta ${tone}`}>
       <Icon name={value > 0 ? 'up' : 'down'} size={13} label={value > 0 ? t('Up') : t('Down')} />
       {Math.abs(value).toFixed(digits)}
       {suffix}

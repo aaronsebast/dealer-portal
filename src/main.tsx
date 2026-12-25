@@ -1,4 +1,4 @@
-import '@fontsource-variable/plus-jakarta-sans/wght.css'
+import '@fontsource-variable/ibm-plex-sans/wght.css'
 import './styles.css'
 import { MotionConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'

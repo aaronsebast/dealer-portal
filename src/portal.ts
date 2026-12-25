@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionError, applyAction, type Action } from '../shared/actions.ts'
 import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
+import { setServerClock } from './clock.ts'
 import type { Data, DealerView, FoundSheet, LockedView, ReaderStatus, Role, View } from '../shared/types.ts'
 import { viewFor } from '../shared/views.ts'
 
@@ -18,6 +19,8 @@ export interface Portal {
   status: Status
   view: View | LockedView | null
   config: PortalConfig
+  /** Demo page only: puts a logo in this browser without signing in as an admin. */
+  demoLogo?: (logo: string | null) => void
   signIn: (id: string, password: string) => Promise<string | null>
   signInDemo: (role: Role) => Promise<string | null>
   signOut: () => void
@@ -55,9 +58,14 @@ function useServerPortal(): Portal {
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    const asked = Date.now()
     fetch('/api/config')
       .then((r) => r.json())
-      .then((c: PortalConfig) => setConfig(c))
+      .then((c: PortalConfig & { now?: number; timeZone?: string }) => {
+        // Half the trip is the best guess for how old the answer is.
+        if (c.now) setServerClock(c.now + (Date.now() - asked) / 2, c.timeZone)
+        setConfig(c)
+      })
       .catch(() => {})
   }, [])
 
@@ -215,6 +223,7 @@ function usePreviewPortal(): Portal {
     status: me ? 'live' : 'signed-out',
     view,
     config: { demo: true, brand: { ...DEFAULT_CONFIG.brand, logo: data.brand.logo }, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
+    demoLogo: (logo) => setData((d) => ({ ...d, brand: { logo } })),
     async signIn(id, password) {
       const login = DEMO_LOGINS.find((l) => l.id === id.trim().toUpperCase())
       if (!login || password !== DEMO_PASSWORD) return 'That ID and password do not match.'

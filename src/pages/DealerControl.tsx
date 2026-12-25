@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
-import { PAGE_NAMES, type Action } from '../../shared/actions.ts'
+import { PAGE_NAMES } from '../../shared/actions.ts'
 import type { Access, EvalEdit, Evaluation, MonthKey, PageKey, Profile, StaffView } from '../../shared/types.ts'
 import { ago, month as monthText, sheetWord, t } from '../i18n.ts'
 import type { Portal } from '../portal.ts'
