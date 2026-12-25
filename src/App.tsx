@@ -257,6 +257,35 @@ function Bell({ view, now }: { view: View; now: number }) {
   )
 }
 
+function NavGroup({ id, label, children }: { id: string; label: string | null; children: React.ReactNode }) {
+  const key = `portal-nav-${id}`
+  const [open, setOpen] = useState(() => store.get(key) !== 1)
+  return (
+    <div className="nav-group">
+      {label && (
+        <button
+          className="nav-label"
+          aria-expanded={open}
+          onClick={() => {
+            store.set(key, open ? 1 : 0)
+            setOpen(!open)
+          }}
+        >
+          <span>{label}</span>
+          <Icon name="chevronDown" size={15} />
+        </button>
+      )}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div className="nav-items" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}>
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
 function Shell({ portal, view }: { portal: Portal; view: View }) {
   const route = useRoute()
   const now = useNow()
@@ -368,11 +397,13 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
 
   const navLink = (n: NavItem) => {
     const count = n.badge ? badges[n.badge] : 0
+    const active = n.route === route || (n.route === 'dealers' && !!dealerId)
     return (
-      <a key={n.route} href={`#${n.route}`} aria-current={n.route === route || (n.route === 'dealers' && dealerId) ? 'page' : undefined}>
-        <Icon name={n.icon} size={18} />
+      <a key={n.route} href={`#${n.route}`} aria-current={active ? 'page' : undefined}>
+        {active && <motion.span layoutId="nav-active" className="nav-active" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />}
+        <Icon name={n.icon} size={19} />
         <span>{n.label}</span>
-        {count > 0 && <em className={n.badge === 'sync' ? 'warn' : ''}>{count}</em>}
+        {count > 0 && <em>{count}</em>}
       </a>
     )
   }
@@ -385,7 +416,7 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
       <aside className="sidebar" aria-label="Main menu">
         <div className="side-top">
           <a href="#home" className="side-brand" aria-label={`${portal.config.brand.name}, home`}>
-            <Wordmark name={portal.config.brand.name} sub={view.role === 'dealer' ? 'Dealer area' : view.role === 'tm' ? 'Team manager area' : 'Operations area'} />
+            <Wordmark name={portal.config.brand.name} logo={portal.config.brand.logo} sub={view.role === 'dealer' ? 'Dealer portal' : view.role === 'tm' ? 'Manager portal' : 'Admin portal'} />
           </a>
           <button className="icon-btn side-close" onClick={() => setMenu(false)} aria-label="Close menu">
             <Icon name="close" />
@@ -393,10 +424,9 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
         </div>
         <nav>
           {NAV[view.role].map((g, k) => (
-            <div key={g.group} className="nav-group">
-              {k > 0 && <p className="nav-label">{g.group}</p>}
+            <NavGroup key={g.group} id={`${view.role}-${g.group}`} label={k > 0 ? g.group : null}>
               {g.items.map(navLink)}
-            </div>
+            </NavGroup>
           ))}
         </nav>
         <div className="side-bottom">
@@ -456,7 +486,15 @@ function Shell({ portal, view }: { portal: Portal; view: View }) {
                   Dealers <Icon name="chevron" size={13} />
                 </a>
               )}
-              <h1>{heading}</h1>
+              <h1>
+                {heading}
+                {view.role === 'dealer' && (
+                  <span className="view-only" title="Your stats and evaluations come from the studio sheets. Only managers can change them.">
+                    <Icon name="lock" size={13} />
+                    View only
+                  </span>
+                )}
+              </h1>
               {sub && <p>{sub}</p>}
             </div>
             <div className="head-actions">
@@ -499,7 +537,7 @@ function Root() {
   const { view, status } = portal
   const [intro, setIntro] = useState(true)
   useEffect(() => {
-    const t = setTimeout(() => setIntro(false), 900)
+    const t = setTimeout(() => setIntro(false), 1300)
     return () => clearTimeout(t)
   }, [])
   const locked = view && 'mustChange' in view && view.mustChange ? (view as LockedView) : null
@@ -508,8 +546,8 @@ function Root() {
     document.title = ready ? portal.config.brand.name : `Sign in, ${portal.config.brand.name}`
   }, [ready, portal.config.brand.name])
 
-  if (intro || status === 'loading') return <Loading name={portal.config.brand.name} />
-  if (!view) return status === 'reconnecting' ? <Loading name={portal.config.brand.name} note="Reconnecting…" /> : <Login portal={portal} />
+  if (intro || status === 'loading') return <Loading name={portal.config.brand.name} logo={portal.config.brand.logo} />
+  if (!view) return status === 'reconnecting' ? <Loading name={portal.config.brand.name} logo={portal.config.brand.logo} note="Reconnecting…" /> : <Login portal={portal} />
   if (locked) return <ChangePassword portal={portal} name={locked.me.name} forced />
   return <Shell key={ready!.me.id} portal={portal} view={ready!} />
 }

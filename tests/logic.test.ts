@@ -116,3 +116,18 @@ test('a sheet linked to the wrong dealer is refused', () => {
   assert.deepEqual(changed.feed.slice(0, 3).map((e) => e.text), ['Final score 61.27 to 63.00', 'Blackjack POD 3.61 to 3.55', 'Table hours 40.5 h to 44.0 h'])
   assert.equal(changed.feed[1]!.tone, 'good')
 })
+
+test('dealers cannot change anything: no stat, evaluation, rule, notice or account', () => {
+  const data = demoData(NOW)
+  const me = actor(data, 'GP-112')
+  const attempts: Action[] = [
+    { type: 'lucky.add', dealerId: 'GP-112', points: 24, reason: 'Myself', date: '2026-12-24' },
+    { type: 'lucky.remove', id: data.lucky[0]!.id },
+    { type: 'settings.update', settings: data.settings },
+    { type: 'notice.create', title: 'Hello', body: 'Hello all', audience: 'all', pinned: false },
+    { type: 'person.update', person: { ...me, role: 'om' } },
+    { type: 'person.reset', id: 'GP-112' },
+    { type: 'team.save', team: { id: '', name: 'My team', managerId: null } },
+  ]
+  for (const a of attempts) assert.throws(() => act(data, 'GP-112', a), ActionError, a.type)
+})

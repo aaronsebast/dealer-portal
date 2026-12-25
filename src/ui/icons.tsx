@@ -38,6 +38,8 @@ const PATHS = {
   bell: 'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3.5v4M16 3.5v4',
   arrow: 'M5 12h14M13 6l6 6-6 6',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  chevronDown: 'M6 9l6 6 6-6',
 } as const
 
 export type IconName = keyof typeof PATHS

@@ -6,9 +6,9 @@ const KEY = 'portal-theme'
 function read(): ThemePref {
   try {
     const v = localStorage.getItem(KEY)
-    return v === 'light' || v === 'dark' ? v : 'system'
+    return v === 'light' || v === 'dark' || v === 'system' ? v : 'dark'
   } catch {
-    return 'system'
+    return 'dark'
   }
 }
 
@@ -26,7 +26,7 @@ export function useTheme() {
     const apply = () => {
       const mode = resolve(pref)
       document.documentElement.dataset.mode = mode
-      document.querySelector('meta[name=theme-color]')?.setAttribute('content', mode === 'dark' ? '#081413' : '#0d2827')
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', '#25123f')
     }
     apply()
     const media = matchMedia('(prefers-color-scheme: dark)')

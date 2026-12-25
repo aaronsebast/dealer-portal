@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import type { Role } from '../../shared/types.ts'
 import type { Portal } from '../portal.ts'
-import { AppIcon } from '../ui/Brand.tsx'
+import { Logo } from '../ui/Brand.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Button, Field } from '../ui/kit.tsx'
 
@@ -57,7 +57,7 @@ function Side({ portal }: { portal: Portal }) {
   return (
     <aside className="auth-side">
       <div className="auth-logo">
-        <AppIcon size={44} />
+        <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={44} />
         <span>
           <b>{portal.config.brand.name}</b>
           <small>{portal.config.brand.tagline}</small>
@@ -89,7 +89,7 @@ export function Login({ portal }: { portal: Portal }) {
       <section className="auth-main">
         <div className="auth-card">
           <div className="auth-icon">
-            <AppIcon size={64} />
+            <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={64} />
           </div>
           <div className="role-tabs" role="tablist" aria-label="I am signing in as">
             {ROLES.map((r) => (
@@ -211,7 +211,7 @@ export function ChangePassword({ portal, name, forced, onDone }: { portal: Porta
       <section className="auth-main">
         <div className="auth-card">
           <div className="auth-icon">
-            <AppIcon size={64} />
+            <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={64} />
           </div>
           <h2>Choose your password</h2>
           <p className="muted">Hi {name.split(' ')[0]}. You signed in with a temporary password. Choose your own to continue.</p>

@@ -15,7 +15,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@fontsource-variable/anek-latin": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "express": "^5.3.0",
     "motion": "^15.0.3",
     "react": "^19.3.1",

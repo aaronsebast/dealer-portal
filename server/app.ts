@@ -18,7 +18,7 @@ export interface Config {
   timeZone: string
   secureCookies: boolean
   trustProxy: number
-  brand: { name: string; tagline: string }
+  brand: { name: string; tagline: string; logoFile?: string }
   /** First operations manager, used only when there is no data yet. */
   admin?: { id: string; name: string; password: string }
   staticDir?: string
@@ -168,7 +168,9 @@ export function createApp(config: Config) {
     })
 
   app.get('/api/health', (_req, res) => void res.json({ ok: true, syncedAt: store.data.sync.lastAt }))
-  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: config.brand, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
+  // A company that adopts the portal can show its own logo by pointing BRAND_LOGO at an image file.
+  if (config.brand.logoFile) app.get('/brand-logo', (_req, res) => void res.sendFile(config.brand.logoFile!))
+  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: config.brand.logoFile ? '/brand-logo' : null }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
 
   app.post('/api/login', express.json({ limit: '2kb' }), (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>

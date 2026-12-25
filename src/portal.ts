@@ -8,7 +8,8 @@ export type Status = 'loading' | 'signed-out' | 'live' | 'reconnecting'
 
 export interface PortalConfig {
   demo: boolean
-  brand: { name: string; tagline: string }
+  /** logo is an address the company sets on its own deployment; empty means the portal's own icon. */
+  brand: { name: string; tagline: string; logo?: string | null }
   logins: readonly { role: Role; id: string; label: string }[]
   demoPassword: string | null
 }

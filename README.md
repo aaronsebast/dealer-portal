@@ -2,7 +2,7 @@
 
 A live performance portal for live casino game presenters. Every dealer signs in to their own dashboard. Team managers see their team and every dealer. Operations managers run everything. The numbers come straight from each dealer's Google Sheet, checked every minute.
 
-This is an independent project. It uses no company branding and ships with a demo of made-up people only. The interface follows the same design language as the Smart Up portal: a solid brand sidebar, a quiet workspace, search with Ctrl K, an updates bell and light and dark modes.
+This is an independent project. It uses no company branding and ships with a demo of made-up people only. The interface follows the Smart Up portal's design language: a deep purple sidebar with collapsible groups and a yellow active marker, search with Ctrl K, an updates bell, and purple (default) and light modes. Dealers can only view their numbers; nothing in a dealer's account can change a stat or an evaluation.
 
 ## What each person sees
 
@@ -71,6 +71,7 @@ Any host that runs a Dockerfile works (Railway, Render, Fly.io, a company server
 | `ADMIN_ID`, `ADMIN_NAME`, `ADMIN_PASSWORD` | The first operations manager. Used only on the very first start. They must choose a new password when they sign in. |
 | `TIME_ZONE` | `Europe/Riga` by default |
 | `BRAND_NAME`, `BRAND_TAGLINE` | Optional. The name shown in the portal. |
+| `BRAND_LOGO` | Optional. Path to the company's logo file (PNG or SVG). It replaces the portal's own mark in the sidebar, sign-in and loading screens. Use it only with the company's permission. |
 
 ## Security
 
