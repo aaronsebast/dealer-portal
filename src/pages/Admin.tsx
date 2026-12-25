@@ -767,6 +767,10 @@ export function Account({ view, portal, theme, setTheme }: { view: View; portal:
         <h3 className="card-sub">{t('Language')}</h3>
         <Segmented label={t('Language')} value={lang} onChange={setLang} options={LANGS.map((l) => ({ value: l.id, label: l.name }))} />
       </Card>
+      <Card title={t('Keep it on your phone')} className="side">
+        <p className="muted small">{t('iPhone: open the portal in Safari, tap Share, then Add to Home Screen.')}</p>
+        <p className="muted small">{t('Android: open the browser menu, then Add to Home screen.')}</p>
+      </Card>
       <Card title={t('Change password')} className="wide">
         {portal.config.demo ? <p className="muted">{t('Passwords cannot be changed in the demo.')}</p> : <ChangePassword portal={portal} name={view.me.name} />}
       </Card>

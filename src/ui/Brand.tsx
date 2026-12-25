@@ -4,12 +4,14 @@ import { t } from '../i18n.ts'
 import { Icon } from './icons.tsx'
 import { prepareLogo, useLogo } from './logo.ts'
 
-/** The portal's own mark, shown until a company logo is added. */
-export function AppIcon({ size = 34 }: { size?: number }) {
+/** The portal's own mark: a D for dealer, with a card cut out of it. `draw` deals the card in. */
+export function PortalMark({ width = 38, draw }: { width?: number; draw?: boolean }) {
   return (
-    <svg viewBox="0 0 34 34" width={size} height={size} className="app-icon" aria-hidden="true">
-      <rect x=".5" y=".5" width="33" height="33" rx="5" className="ai-box" />
-      <path d="M9.5 24v-5M17 24V14M24.5 24V9" className="ai-bars" />
+    <svg viewBox="0 0 51 48" width={width} height={(width * 48) / 51} className="portal-mark" aria-hidden="true">
+      <motion.path d="M4 3h19c14.5 0 24 8.3 24 21s-9.5 21-24 21H4Z" initial={draw ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} />
+      <motion.g initial={draw ? { opacity: 0, x: 26, y: -14, rotate: 38 } : false} animate={{ opacity: 1, x: 0, y: 0, rotate: 12 }} transition={{ delay: 0.25, duration: 0.55, ease: [0.16, 1, 0.3, 1] }}>
+        <rect x="15.5" y="12.5" width="16" height="23" rx="2.2" />
+      </motion.g>
     </svg>
   )
 }
@@ -25,7 +27,7 @@ export function Wordmark({ name, sub, logo }: { name: string; sub?: string; logo
     )
   return (
     <span className="wordmark">
-      <AppIcon />
+      <PortalMark />
       <span>
         <b>{name}</b>
         {sub && <small>{sub}</small>}
@@ -83,7 +85,7 @@ export function Loading({ name, note, logo }: { name: string; note?: string; log
         </motion.div>
       ) : (
         <motion.div className="loading-mark" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }}>
-          <AppIcon size={44} />
+          <PortalMark width={92} draw />
           <b>{name}</b>
         </motion.div>
       )}

@@ -41,7 +41,7 @@ The agents are rules written in code, not a chatbot, so the same sheet always gi
 
 ## Company logo
 
-Set `BRAND_LOGO` to the logo file on the server, or upload it once under **Rules**. Either way it is final: nobody can replace or remove it from inside the portal. A dark background around the logo is taken away, so it sits straight on the portal's own colours. In the in-browser demo it is added on the sign-in page and kept in that browser. The repository and the public demo ship without any company logo; add it only on the company's own approved deployment.
+Set `BRAND_LOGO` to the logo file on the server, or upload it once under **Rules**. Either way it is final: nobody can replace or remove it from inside the portal. A dark background around the logo is taken away, so it sits straight on the portal's own colours. In the in-browser demo it is added on the sign-in page and kept in that browser. Until then every device shows the portal's own mark, a D with a card cut out of it, also as the icon when someone adds the portal to their phone's home screen (`public/`). The repository and the public demo ship without any company logo; add it only on the company's own approved deployment.
 
 ## Try the demo
 

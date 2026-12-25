@@ -7,6 +7,7 @@ import { month as monthText, STAT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
 import { CompareDrawer, EvaluationView, Feed, HistoryTable, isTarget, LuckyMath, Medal, MonthBars, Notices, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
 import { ClockCell, MonthCell, ScoreCells, StatBoard, Strip } from '../ui/board.tsx'
+import { Focus } from '../ui/Focus.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
 
@@ -28,6 +29,7 @@ export function DealerHome({ view, month, now, act }: { view: DealerView; month:
         <MonthCell month={month} />
       </Strip>
       <StatBoard profile={profile} month={month} months={view.months} boards={view.boards} settings={view.settings} hidden={view.hidden} />
+      <Focus view={view} month={month} />
       <div className="columns span-all">
         {!off('ranking') && (
           <Card title={t('Top 10')} action={<a className="link" href="#ranking">{t('Full ranking')}</a>}>

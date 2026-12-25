@@ -103,6 +103,8 @@ const NAV: Record<View['role'], { group: (() => string) | null; id: string; item
   ],
 }
 
+/** The four pages each person opens most, in reach of the thumb on a phone. */
+const TABS: Record<View['role'], string[]> = { dealer: ['home', 'evaluations', 'ranking', 'sheet'], tm: ['home', 'dealers', 'ranking', 'notices'], om: ['home', 'dealers', 'ranking', 'sync'] }
 const ACCOUNT: NavItem = { route: 'account', label: () => t('Account'), icon: 'user' }
 /** Pages an operations manager can switch off, by address. */
 const NEEDS: Record<string, PageKey> = { ranking: 'ranking', evaluations: 'evaluations', lucky: 'lucky' }
@@ -556,6 +558,22 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
           </AnimatePresence>
         </main>
       </div>
+      <nav className="tabbar" aria-label={t('Main pages')}>
+        {TABS[view.role].flatMap((r) => items.filter((n) => n.route === r)).map((n) => {
+          const count = n.badge ? badges[n.badge] : 0
+          return (
+            <a key={n.route} href={`#${n.route}`} aria-current={n.route === route || (n.route === 'dealers' && !!dealerId) ? 'page' : undefined}>
+              <Icon name={n.icon} size={21} />
+              <span>{n.route === 'home' ? t('Home') : n.label()}</span>
+              {count > 0 && <em>{count}</em>}
+            </a>
+          )
+        })}
+        <button onClick={() => setMenu(true)} aria-expanded={menu}>
+          <Icon name="menu" size={21} />
+          <span>{t('More')}</span>
+        </button>
+      </nav>
       {palette && <Palette view={view} onClose={() => setPalette(false)} />}
     </div>
   )

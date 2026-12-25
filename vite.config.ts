@@ -6,6 +6,8 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === 'preview' ? [viteSingleFile()] : [])],
   define: { __PREVIEW__: JSON.stringify(mode === 'preview') },
+  // The demo lives in a folder on GitHub Pages, so its addresses are relative.
+  base: mode === 'preview' ? './' : '/',
   build: mode === 'preview' ? { outDir: 'dist-preview', assetsInlineLimit: 1e8 } : {},
   server: { proxy: { '/api': 'http://localhost:3000' } },
 }))

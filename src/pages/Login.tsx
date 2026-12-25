@@ -123,7 +123,7 @@ export function Login({ portal }: { portal: Portal }) {
             <div className="demo-box">
               <div>
                 <b>{t('Company logo')}</b>
-                <p>{t('Add it once and it is locked in this browser.')}</p>
+                <p>{t('Only this browser will show it, and it is locked once added.')}</p>
               </div>
               <LogoButton onPick={portal.demoLogo} />
             </div>
