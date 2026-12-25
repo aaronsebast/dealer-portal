@@ -1,67 +1,223 @@
+import { motion } from 'motion/react'
 import { useState } from 'react'
-import { luckyFor, monthName, previousMonth } from '../../shared/metrics.ts'
-import type { BoardRow, DealerView, MonthKey, Profile, StaffView } from '../../shared/types.ts'
+import type { Action } from '../../shared/actions.ts'
+import { luckyFor, onTarget, previousMonth, show } from '../../shared/metrics.ts'
+import type { BoardRow, DealerView, MonthKey, Profile, PublicStats, ResultKey, StaffView } from '../../shared/types.ts'
+import { month as monthText, STAT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
-import { CompareDrawer, EvaluationView, Feed, HistoryTable, Insights, Kpis, LuckyCard, Notices, ScoreHero, TopTen, Trend } from '../ui/blocks.tsx'
-import { Card, Empty, Pill } from '../ui/kit.tsx'
+import { CompareDrawer, EvaluationView, Feed, HistoryTable, HomeHero, isTarget, LuckyLedger, LuckyMath, Medal, MonthBars, Notices, STAT_ICON, StatTiles, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
+import { Icon } from '../ui/icons.tsx'
+import { Button, Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
 
-type AnyView = DealerView | StaffView
+type Act = (a: Action) => Promise<{ error?: string; password?: string }>
 
-/** The full picture for one dealer. Dealers see their own; managers open anyone's. */
-export function DealerBoard({ view, profile, month, now, self }: { view: AnyView; profile: Profile; month: MonthKey; now: number; self: boolean }) {
+/** A dealer's home: everything that matters this month on one screen. */
+export function DealerHome({ view, month, now, act }: { view: DealerView; month: MonthKey; now: number; act: Act }) {
   const [pick, setPick] = useState<BoardRow | null>(null)
-  const board = view.boards[month]
-  const r = profile.results.find((x) => x.month === month)
-  const prevKey = previousMonth(view.months, month)
-  const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
-  const lucky = luckyFor(profile.lucky, month, view.settings.luckyPerMistake)
-  const mine = rowFor(board, profile.person.id)
+  const profile = view.profile
   const ev = profile.evaluations.find((e) => e.month === month)
-  const first = profile.person.name.split(' ')[0]!
+  const read = (id: string) => act({ type: 'notice.read', id })
   return (
     <div className="page-grid">
-      <ScoreHero profile={profile} month={month} months={view.months} boards={view.boards} />
-      <Insights profile={profile} month={month} board={board} settings={view.settings} title={self ? 'Where your points are' : `Where ${first}’s points are`} />
-      <div className="span-all">
-        <Kpis result={r} prev={prev} settings={view.settings} cleared={lucky.cleared} />
-      </div>
+      <UrgentBar notices={view.announcements} meId={view.me.id} now={now} onRead={read} />
+      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} />
+      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} />
       <div className="col-main">
-        <Trend profile={profile} months={view.months} boards={view.boards} title={self ? 'Your trend' : `${first}’s trend`} selfLabel={self ? 'You' : first} />
-        <Card title={`Evaluation for ${monthName(month)}`} action={self ? <a className="link" href="#evaluations">All evaluations</a> : undefined}>
-          <EvaluationView evaluation={ev} compact={self} />
+        <Card title={t('Evaluation for {month}', { month: monthText(month) })} action={<a className="link" href="#evaluations">{t('Open')}</a>}>
+          <EvaluationView evaluation={ev} compact />
         </Card>
-        {self ? (
-          <Card title="Notices" action={<a className="link" href="#notices">All notices</a>}>
-            <Notices notices={view.announcements.slice(0, 2)} now={now} teams={view.teams} />
-          </Card>
-        ) : (
-          <Card title="Every month">
-            <HistoryTable results={profile.results} settings={view.settings} />
-          </Card>
-        )}
+        <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
+          <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent' || n.readBy[view.me.id]).slice(0, 2)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
+        </Card>
       </div>
       <div className="col-side">
-        <Card title="Top 10" action={<a className="link" href="#ranking">Full ranking</a>}>
-          <TopTen board={board} meId={profile.person.id} onPick={setPick} />
+        <Card title={t('Top 10')} action={<a className="link" href="#ranking">{t('Full ranking')}</a>}>
+          <TopTen board={view.boards[month]} meId={view.me.id} onPick={setPick} />
         </Card>
-        <LuckyCard profile={profile} month={month} settings={view.settings} />
-        <Card title="Live updates">
-          <Feed events={view.feed.filter((e) => e.dealerId === profile.person.id || (self && e.dealerId === null)).slice(0, 8)} now={now} />
+        <Card title={t('Live updates')}>
+          <Feed events={view.feed.slice(0, 7)} now={now} />
         </Card>
       </div>
-      {pick && <CompareDrawer row={pick} mine={mine} months={view.months} settings={view.settings} onClose={() => setPick(null)} meLabel={self ? 'You' : first} />}
+      {pick && <CompareDrawer row={pick} months={view.months} settings={view.settings} onClose={() => setPick(null)} />}
     </div>
   )
 }
 
-export function Performance({ view }: { view: DealerView }) {
+/** A manager's view of one dealer: everything, including evaluation, hours and lucky points. */
+export function DealerProfile({ view, profile, month, now, onEdit }: { view: StaffView; profile: Profile; month: MonthKey; now: number; onEdit?: () => void }) {
+  const ev = profile.evaluations.find((e) => e.month === month)
+  const r = profile.results.find((x) => x.month === month)
+  const lucky = luckyFor(profile.lucky, month, view.settings.luckyPerMistake)
+  const first = profile.person.name.split(' ')[0]!
+  const editedNow = profile.edited[month]?.length
   return (
     <div className="page-grid">
-      <Trend profile={view.profile} months={view.months} boards={view.boards} title="Your trend" />
-      <Card title="Month by month" className="span-all">
-        <p className="muted small">The same numbers as the Results tab in your sheet. Red marks a stat outside its target.</p>
-        <HistoryTable results={view.profile.results} settings={view.settings} />
-      </Card>
+      {onEdit && (
+        <div className="span-all edit-strip">
+          <p>
+            <Icon name="edit" size={16} />
+            {editedNow ? t('{n} numbers for this month were edited by hand. Edited cells are marked in the table.', { n: editedNow }) : t('Numbers come from the dealer’s sheet. You can correct any of them by hand.')}
+          </p>
+          <Button kind="secondary" icon="edit" onClick={onEdit}>
+            {t('Edit stats')}
+          </Button>
+        </div>
+      )}
+      <HomeHero profile={profile} month={month} months={view.months} boards={view.boards} self={false} />
+      <StatTiles profile={profile} month={month} months={view.months} settings={view.settings} links={false} />
+      <div className="col-main">
+        <Trend profile={profile} months={view.months} boards={view.boards} title={t('{name}’s trend', { name: first })} selfLabel={first} />
+        <Card title={t('Evaluation for {month}', { month: monthText(month) })}>
+          <EvaluationView evaluation={ev} />
+        </Card>
+        <Card title={t('Every month')}>
+          <HistoryTable results={profile.results} settings={view.settings} edited={profile.edited} />
+        </Card>
+      </div>
+      <div className="col-side">
+        <Card title={t('Lucky points')}>
+          <LuckyMath points={lucky.points} per={view.settings.luckyPerMistake} mistakes={r?.mistakes ?? null} total={r?.totalMistakes ?? null} />
+          <LuckyLedger entries={lucky.entries} limit={6} />
+        </Card>
+        <Card title={t('Live updates')}>
+          <Feed events={view.feed.filter((e) => e.dealerId === profile.person.id).slice(0, 8)} now={now} />
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+const ABOUT: Record<string, () => string> = {
+  bjPod: () => t('Your Blackjack POD, as the pit boss records it in your sheet. Lower is better.'),
+  baPod: () => t('Your Baccarat POD, as the pit boss records it in your sheet. Lower is better.'),
+  wheel: () => t('How accurate your roulette spins are. Higher is better.'),
+  mistakes: () => t('Mistakes counts every mistake recorded this month. Total mistakes is what is left after lucky points take some away.'),
+  finalScore: () => t('Your final score is worked out in your sheet from table hours, PODs, mistakes, evaluation and wheel accuracy. The ranking uses this number only.'),
+}
+
+/** One stat on its own page, this month against the two before it. */
+export function StatPage({ view, k, month }: { view: DealerView; k: ResultKey; month: MonthKey }) {
+  const profile = view.profile
+  const months = view.months.slice(0, 3)
+  const oldest = [...months].reverse()
+  const r = profile.results.find((x) => x.month === month)
+  const prevKey = previousMonth(view.months, month)
+  const prev = prevKey ? profile.results.find((x) => x.month === prevKey) : undefined
+  const v = r?.[k] ?? null
+  const ok = isTarget(k) ? onTarget(k, v, view.settings) : null
+  const pub = k !== 'evaluation' && k !== 'hours'
+  const top = (m: MonthKey) => (pub ? (view.boards[m]?.topAverage[k as keyof PublicStats] ?? null) : null)
+  const mistakes = k === 'mistakes'
+  const rank = rowFor(view.boards[month], view.me.id)?.rank
+  return (
+    <div className="stat-page">
+      <section className={`stat-hero ${ok === null ? '' : ok ? 'good' : 'bad'}`}>
+        <span className="stat-hero-icon" aria-hidden="true">
+          <Icon name={STAT_ICON[k]} size={26} />
+        </span>
+        <div className="stat-hero-main">
+          <p className="hero-label">
+            {STAT[k]!()}, {monthText(month)}
+          </p>
+          <p className="stat-hero-value">{v === null ? '–' : <Num value={v} format={(n) => show(k, n)} />}</p>
+          <div className="stat-hero-meta">
+            {ok !== null && (
+              <Pill tone={ok ? 'good' : 'bad'} icon={ok ? 'check' : 'alert'}>
+                {ok ? t('On target') : t('Off target')}
+              </Pill>
+            )}
+            {isTarget(k) && <span>{t('Target {target}', { target: targetLabel(k, view.settings) })}</span>}
+            {prevKey && (
+              <span>
+                <Delta value={v !== null && prev?.[k] != null ? (v - prev[k]!) * (k === 'wheel' ? 100 : 1) : null} digits={mistakes ? 0 : k === 'wheel' ? 1 : 2} better={k === 'finalScore' || k === 'wheel' ? 'higher' : 'lower'} suffix={k === 'wheel' ? '%' : ''} /> {t('since {month}', { month: monthText(prevKey, true) })}
+              </span>
+            )}
+            {k === 'finalScore' && rank && (
+              <span className="stat-rank">
+                {rank <= 3 && <Medal rank={rank} size={20} />}
+                {t('Rank {n}', { n: rank })}
+              </span>
+            )}
+          </div>
+        </div>
+        {mistakes && (
+          <div className="stat-hero-side">
+            <p className="hero-label">{t('Total mistakes')}</p>
+            <p className="stat-hero-value small">{r?.totalMistakes ?? '–'}</p>
+            <span>{t('after lucky points')}</span>
+          </div>
+        )}
+      </section>
+      <p className="stat-about">{ABOUT[k]?.()}</p>
+      <div className="stat-grid">
+        <Card title={t('Last 3 months')}>
+          <MonthBars k={k} months={months} results={profile.results} settings={view.settings} compare={pub && !mistakes ? oldest.map(top) : undefined} />
+        </Card>
+        <Card title={t('Month by month')}>
+          <div className="scroll">
+            <table className="data">
+              <thead>
+                {mistakes ? (
+                  <tr>
+                    <th className="left">{t('Month')}</th>
+                    <th>{t('Mistakes')}</th>
+                    <th>{t('Lucky points')}</th>
+                    <th>{t('Cleared')}</th>
+                    <th>{t('Total mistakes')}</th>
+                  </tr>
+                ) : (
+                  <tr>
+                    <th className="left">{t('Month')}</th>
+                    <th>{t('You')}</th>
+                    {pub && <th>{t('Top 10 average')}</th>}
+                    {k === 'finalScore' && <th>{t('Rank')}</th>}
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {months.map((m) => {
+                  const row = profile.results.find((x) => x.month === m)
+                  if (mistakes) {
+                    const l = luckyFor(profile.lucky, m, view.settings.luckyPerMistake)
+                    return (
+                      <tr key={m} className={m === month ? 'current' : ''}>
+                        <th className="left" scope="row">
+                          {monthText(m)}
+                        </th>
+                        <td>{row?.mistakes ?? '–'}</td>
+                        <td className="gold-text">{l.points}</td>
+                        <td className="good-text">{l.cleared ? `−${l.cleared}` : '0'}</td>
+                        <td>
+                          <b>{row?.totalMistakes ?? '–'}</b>
+                        </td>
+                      </tr>
+                    )
+                  }
+                  const val = row?.[k] ?? null
+                  const okm = onTarget(k, val, view.settings)
+                  return (
+                    <tr key={m} className={m === month ? 'current' : ''}>
+                      <th className="left" scope="row">
+                        {monthText(m)}
+                      </th>
+                      <td className={okm === false ? 'off' : okm ? 'on' : ''}>
+                        <b>{show(k, val)}</b>
+                      </td>
+                      {pub && <td>{show(k, top(m))}</td>}
+                      {k === 'finalScore' && <td>{rowFor(view.boards[m], view.me.id)?.rank ?? '–'}</td>}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          {mistakes && (
+            <p className="muted small table-note">
+              {t('Every {n} lucky points clear one mistake.', { n: view.settings.luckyPerMistake })} <a href="#lucky">{t('How lucky points work')}</a>
+            </p>
+          )}
+        </Card>
+      </div>
     </div>
   )
 }
@@ -69,18 +225,19 @@ export function Performance({ view }: { view: DealerView }) {
 export function Evaluations({ profile, initial }: { profile: Profile; initial: MonthKey }) {
   const list = profile.evaluations
   const [month, setMonth] = useState(list.some((e) => e.month === initial) ? initial : (list[0]?.month ?? initial))
-  if (!list.length) return <Empty icon="clipboard" title="No evaluations yet">Each monthly evaluation tab in the sheet appears here.</Empty>
+  if (!list.length) return <Empty icon="clipboard" title={t('No evaluations yet')}>{t('Each monthly evaluation tab in the sheet appears here.')}</Empty>
   return (
     <div className="eval-page">
-      <nav className="month-tabs" aria-label="Evaluation month">
+      <nav className="month-tabs" aria-label={t('Evaluation month')}>
         {list.map((e) => (
           <button key={e.month} aria-current={e.month === month ? 'true' : undefined} onClick={() => setMonth(e.month)}>
-            <span>{monthName(e.month)}</span>
+            <span>{monthText(e.month)}</span>
             {e.score !== null && <Pill tone={e.score >= 85 ? 'good' : e.score >= 70 ? 'neutral' : 'bad'}>{e.score}%</Pill>}
+            {e.images.length > 0 && <Icon name="image" size={14} label={t('{n} photos added', { n: e.images.length })} />}
           </button>
         ))}
       </nav>
-      <Card title={`Evaluation for ${monthName(month)}`}>
+      <Card title={t('Evaluation for {month}', { month: monthText(month) })}>
         <EvaluationView evaluation={list.find((e) => e.month === month)} />
       </Card>
     </div>
@@ -88,35 +245,52 @@ export function Evaluations({ profile, initial }: { profile: Profile; initial: M
 }
 
 export function LuckyPage({ view, month }: { view: DealerView; month: MonthKey }) {
-  const months = view.months.slice(0, 6)
+  const per = view.settings.luckyPerMistake
+  const s = luckyFor(view.profile.lucky, month, per)
+  const r = view.profile.results.find((x) => x.month === month)
   return (
     <div className="page-grid">
-      <div className="wide">
-        <LuckyCard profile={view.profile} month={month} settings={view.settings} full />
+      <Card title={t('Lucky points in {month}', { month: monthText(month) })} className="col-main lucky-main">
+        <LuckyMath points={s.points} per={per} mistakes={r?.mistakes ?? null} total={r?.totalMistakes ?? null} />
+        <h3 className="card-sub">{t('Where your points came from')}</h3>
+        <LuckyLedger entries={s.entries} />
+      </Card>
+      <div className="col-side">
+        <Card title={t('How it works')}>
+          <ol className="how">
+            <li>
+              <span>1</span>
+              <p>{t('Pit bosses and Scheduling add lucky points when you take an extra shift, cover a break or step in at an emergency table.')}</p>
+            </li>
+            <li>
+              <span>2</span>
+              <p>{t('Every {n} lucky points take away 1 mistake.', { n: per })}</p>
+            </li>
+            <li>
+              <span>3</span>
+              <p>{t('Example: 48 lucky points and 5 mistakes. 48 ÷ 24 = 2, so total mistakes = 5 − 2 = 3.')}</p>
+            </li>
+            <li>
+              <span>4</span>
+              <p>{t('Points count in the month you earn them and start again on the 1st.')}</p>
+            </li>
+          </ol>
+        </Card>
+        <Card title={t('Last 3 months')}>
+          <ul className="month-list">
+            {view.months.slice(0, 3).map((m, i) => {
+              const l = luckyFor(view.profile.lucky, m, per)
+              return (
+                <motion.li key={m} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06 }}>
+                  <span>{monthText(m)}</span>
+                  <b className="gold-text">{t('{n} points', { n: l.points })}</b>
+                  <span className="muted">{l.cleared ? t('{n} cleared', { n: l.cleared }) : t('None cleared')}</span>
+                </motion.li>
+              )
+            })}
+          </ul>
+        </Card>
       </div>
-      <Card title="How it works" className="side">
-        <ol className="steps">
-          <li>Pit bosses and Scheduling add points when you take an extra shift, cover a break at short notice or step in at an emergency table.</li>
-          <li>
-            Every {view.settings.luckyPerMistake} points clear one mistake for that month.
-          </li>
-          <li>Points count in the month they are earned.</li>
-        </ol>
-      </Card>
-      <Card title="Earlier months" className="span-all">
-        <ul className="month-list">
-          {months.map((m) => {
-            const s = luckyFor(view.profile.lucky, m, view.settings.luckyPerMistake)
-            return (
-              <li key={m}>
-                <span>{monthName(m)}</span>
-                <b>{s.points} points</b>
-                <span className="muted">{s.cleared ? `${s.cleared} cleared` : 'None cleared'}</span>
-              </li>
-            )
-          })}
-        </ul>
-      </Card>
     </div>
   )
 }

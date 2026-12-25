@@ -94,6 +94,7 @@ function base(data: Data, me: Person, months: MonthKey[]) {
     syncedAt: data.sync.lastAt,
     updatedAt: data.updatedAt,
     sample: data.sample,
+    brandLogo: data.brand?.logo ?? null,
   }
 }
 

@@ -48,6 +48,7 @@ export function emptyData(now: number): Data {
     agents: makeAgents(),
     alerts: [],
     history: {},
+    brand: { logo: null },
     sample: false,
     updatedAt: now,
   }
@@ -208,9 +209,20 @@ export function createApp(config: Config) {
     })
 
   app.get('/api/health', (_req, res) => void res.json({ ok: true, syncedAt: store.data.sync.lastAt }))
-  // A company that adopts the portal can show its own logo by pointing BRAND_LOGO at an image file.
-  if (config.brand.logoFile) app.get('/brand-logo', (_req, res) => void res.sendFile(config.brand.logoFile!))
-  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: config.brand.logoFile ? '/brand-logo' : null }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
+  // The company logo: uploaded by an operations manager, or a file named by BRAND_LOGO.
+  const logoDir = dirname(config.dataFile)
+  const uploadedLogo = () => {
+    const m = /\?v=([a-f0-9]{8,64})$/.exec(store.data.brand?.logo ?? '')
+    const file = m && ['png', 'jpg', 'webp'].map((x) => join(logoDir, `brand-logo-${m[1]}.${x}`)).find((f) => existsSync(f))
+    return file || null
+  }
+  app.get('/brand-logo', (_req, res) => {
+    const file = uploadedLogo() ?? config.brand.logoFile
+    if (!file) return void res.status(404).end()
+    res.set('Cache-Control', 'public, max-age=31536000, immutable').sendFile(file)
+  })
+  const logoUrl = () => store.data.brand?.logo ?? (config.brand.logoFile ? '/brand-logo' : null)
+  app.get('/api/config', (_req, res) => void res.json({ demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: logoUrl() }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
 
   app.post('/api/login', express.json({ limit: '2kb' }), (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>
@@ -283,12 +295,24 @@ export function createApp(config: Config) {
     write(res, me.id)
   })
 
-  app.post('/api/action', express.json({ limit: '64kb' }), (req, res) => {
+  app.post('/api/action', express.json({ limit: '3mb' }), (req, res) => {
     const me = who(req)
     if (!me) return void res.status(401).json({ error: 'Sign in again.' })
     if (store.accounts[me.id]?.mustChange) return void res.status(403).json({ error: 'Choose a new password first.' })
     try {
-      const outcome = applyAction(store.data, me, (req.body as { action: Action }).action, ctx())
+      let action = (req.body as { action: Action }).action
+      // A real deployment keeps the logo as a file, not inside the data.
+      if (action?.type === 'brand.logo' && typeof action.logo === 'string' && action.logo.startsWith('data:') && !config.demo && me.role === 'om') {
+        const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(action.logo)
+        const bytes = m ? Buffer.from(m[2]!, 'base64') : null
+        const kind = bytes && (bytes.subarray(0, 4).toString('hex') === '89504e47' ? 'png' : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' ? 'jpg' : bytes.subarray(8, 12).toString() === 'WEBP' ? 'webp' : null)
+        if (!bytes || !kind || bytes.length > 1_500_000) throw new ActionError('Use a PNG, JPG or WebP picture under 1.5 MB.')
+        const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 24)
+        mkdirSync(logoDir, { recursive: true })
+        writeFileSync(join(logoDir, `brand-logo-${hash}.${kind}`), bytes)
+        action = { type: 'brand.logo', logo: `/brand-logo?v=${hash}` }
+      }
+      const outcome = applyAction(store.data, me, action, ctx())
       const c = ctx()
       store.data = outcome.audit
         ? { ...outcome.data, audit: [{ id: c.id(), at: c.now, actor: me.name, actorId: me.id, text: outcome.audit }, ...outcome.data.audit].slice(0, 2000) }

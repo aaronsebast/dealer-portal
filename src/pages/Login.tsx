@@ -2,15 +2,22 @@ import { motion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import type { Role } from '../../shared/types.ts'
 import type { Portal } from '../portal.ts'
-import { Logo } from '../ui/Brand.tsx'
+import { t } from '../i18n.ts'
+import { AppIcon, LogoPlate } from '../ui/Brand.tsx'
+import { LangSwitch } from '../ui/LangSwitch.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Button, Field } from '../ui/kit.tsx'
 
-const ROLES: { role: Role; tab: string; title: string; text: string }[] = [
-  { role: 'dealer', tab: 'Dealer', title: 'Welcome back', text: 'Your score, rank, POD, evaluations and lucky points for the month.' },
-  { role: 'tm', tab: 'Team manager', title: 'Team managers', text: 'Your team at a glance, and every dealer’s full stats.' },
-  { role: 'om', tab: 'Operations', title: 'Operations managers', text: 'People, rules, lucky points and the sheet sync, all in one place.' },
+const ROLES: { role: Role; tab: () => string; title: () => string; text: () => string }[] = [
+  { role: 'dealer', tab: () => t('Dealer'), title: () => t('Welcome back'), text: () => t('Your score, rank, POD, evaluations and lucky points for the month.') },
+  { role: 'tm', tab: () => t('Team manager'), title: () => t('Team managers'), text: () => t('Your team at a glance, and every dealer’s full stats.') },
+  { role: 'om', tab: () => t('Operations'), title: () => t('Operations managers'), text: () => t('People, rules, notices, agents and reports, all in one place.') },
 ]
+
+function BrandMark({ portal, big }: { portal: Portal; big?: boolean }) {
+  const logo = portal.config.brand.logo
+  return logo ? <LogoPlate src={logo} name={portal.config.brand.name} height={big ? 84 : 58} /> : <AppIcon size={big ? 64 : 44} />
+}
 
 /** A sketch of the ranking behind the headline. Bars instead of names, so it never shows anyone’s data. */
 function Preview() {
@@ -31,12 +38,12 @@ function Preview() {
     <div className="preview" aria-hidden="true">
       <div className="preview-head">
         <div>
-          <b>Studio ranking</b>
-          <small>Updated from the sheets every minute</small>
+          <b>{t('Studio ranking')}</b>
+          <small>{t('Updated from the sheets every minute')}</small>
         </div>
         <span className="preview-live">
           <i />
-          Live
+          {t('Live')}
         </span>
       </div>
       <ol>
@@ -57,18 +64,20 @@ function Side({ portal }: { portal: Portal }) {
   return (
     <aside className="auth-side">
       <div className="auth-logo">
-        <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={44} />
-        <span>
-          <b>{portal.config.brand.name}</b>
-          <small>{portal.config.brand.tagline}</small>
-        </span>
+        <BrandMark portal={portal} />
+        {!portal.config.brand.logo && (
+          <span>
+            <b>{portal.config.brand.name}</b>
+            <small>{t(portal.config.brand.tagline)}</small>
+          </span>
+        )}
       </div>
       <div className="auth-copy">
-        <h1>Your stats, rank and evaluations, always up to date.</h1>
-        <p>Sign in as a dealer, team manager or operations manager. Everyone sees only what belongs to them.</p>
+        <h1>{t('Your stats, rank and evaluations, always up to date.')}</h1>
+        <p>{t('Sign in as a dealer, team manager or operations manager. Everyone sees only what belongs to them.')}</p>
       </div>
       <Preview />
-      <p className="auth-foot">Numbers come from the studio’s Google Sheets.</p>
+      <p className="auth-foot">{t('Numbers come from the studio’s Google Sheets.')}</p>
     </aside>
   )
 }
@@ -87,20 +96,23 @@ export function Login({ portal }: { portal: Portal }) {
     <main className="auth">
       <Side portal={portal} />
       <section className="auth-main">
+        <div className="auth-lang">
+          <LangSwitch />
+        </div>
         <div className="auth-card">
           <div className="auth-icon">
-            <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={64} />
+            <BrandMark portal={portal} big />
           </div>
-          <div className="role-tabs" role="tablist" aria-label="I am signing in as">
+          <div className="role-tabs" role="tablist" aria-label={t('I am signing in as')}>
             {ROLES.map((r) => (
               <button key={r.role} role="tab" aria-selected={r.role === role} onClick={() => setRole(r.role)}>
                 {r.role === role && <motion.span layoutId="role-pill" className="role-pill" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
-                <span>{r.tab}</span>
+                <span>{r.tab()}</span>
               </button>
             ))}
           </div>
-          <h2>{info.title}</h2>
-          <p className="muted">{info.text}</p>
+          <h2>{info.title()}</h2>
+          <p className="muted">{info.text()}</p>
           <motion.form
             key={shake}
             animate={shake ? { x: [0, -9, 9, -7, 7, 0] } : {}}
@@ -114,14 +126,14 @@ export function Login({ portal }: { portal: Portal }) {
               if (err) setShake((n) => n + 1)
             }}
           >
-            <Field label={role === 'dealer' ? 'Dealer ID' : 'Staff ID'} hint={role === 'dealer' ? 'As on your sheet, like GP-27' : undefined}>
+            <Field label={role === 'dealer' ? t('Dealer ID') : t('Staff ID')} hint={role === 'dealer' ? t('As on your sheet, like GP-27') : undefined}>
               {(id) => <input ref={idRef} id={id} name="id" autoComplete="username" autoCapitalize="characters" spellCheck={false} required />}
             </Field>
-            <Field label="Password">
+            <Field label={t('Password')}>
               {(id) => (
                 <div className="pw">
                   <input ref={pwRef} id={id} name="password" type={show ? 'text' : 'password'} autoComplete="current-password" required />
-                  <button type="button" className="icon-btn" onClick={() => setShow((s) => !s)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
+                  <button type="button" className="icon-btn" onClick={() => setShow((s) => !s)} aria-label={show ? t('Hide password') : t('Show password')} aria-pressed={show}>
                     <Icon name={show ? 'eyeOff' : 'eye'} size={18} />
                   </button>
                 </div>
@@ -130,20 +142,20 @@ export function Login({ portal }: { portal: Portal }) {
             {error && (
               <p className="form-error" role="alert">
                 <Icon name="alert" size={16} />
-                {error}
+                {t(error)}
               </p>
             )}
             <Button type="submit" busy={busy} className="btn primary wide">
-              {busy ? 'Signing in…' : 'Sign in'}
+              {busy ? t('Signing in…') : t('Sign in')}
             </Button>
           </motion.form>
-          <p className="auth-help">Forgot your password? An operations manager can reset it for you.</p>
+          <p className="auth-help">{t('Forgot your password? An operations manager can reset it for you.')}</p>
           {demo && (
             <div className="demo-box">
               <div>
-                <b>Demo account</b>
+                <b>{t('Demo account')}</b>
                 <p>
-                  ID <code>{demo.id}</code> Password <code>{portal.config.demoPassword}</code>
+                  {t('ID')}{' '}<code>{demo.id}</code>{' '}{t('Password')}{' '}<code>{portal.config.demoPassword}</code>
                 </p>
               </div>
               <button
@@ -154,11 +166,11 @@ export function Login({ portal }: { portal: Portal }) {
                   pwRef.current!.focus()
                 }}
               >
-                Fill in
+                {t('Fill in')}
               </button>
             </div>
           )}
-          {portal.config.demo && <p className="auth-note">Everyone in the demo is made up. It resets every hour.</p>}
+          {portal.config.demo && <p className="auth-note">{t('Everyone in the demo is made up. It resets every hour.')}</p>}
         </div>
       </section>
     </main>
@@ -187,20 +199,20 @@ export function ChangePassword({ portal, name, forced, onDone }: { portal: Porta
         }
       }}
     >
-      <Field label={forced ? 'Temporary password' : 'Current password'}>{(id) => <input id={id} name="current" type="password" autoComplete="current-password" required />}</Field>
-      <Field label="New password" hint="At least 10 characters, with letters and at least one number or symbol.">
+      <Field label={forced ? t('Temporary password') : t('Current password')}>{(id) => <input id={id} name="current" type="password" autoComplete="current-password" required />}</Field>
+      <Field label={t('New password')} hint={t('At least 10 characters, with letters and at least one number or symbol.')}>
         {(id) => <input id={id} name="next" type="password" autoComplete="new-password" minLength={10} required />}
       </Field>
-      <Field label="New password again">{(id) => <input id={id} name="again" type="password" autoComplete="new-password" minLength={10} required />}</Field>
+      <Field label={t('New password again')}>{(id) => <input id={id} name="again" type="password" autoComplete="new-password" minLength={10} required />}</Field>
       {error && (
         <p className="form-error" role="alert">
           <Icon name="alert" size={16} />
-          {error}
+          {t(error)}
         </p>
       )}
-      {done && !forced && <p className="form-ok" role="status">Password changed. Your other devices are signed out.</p>}
+      {done && !forced && <p className="form-ok" role="status">{t('Password changed. Your other devices are signed out.')}</p>}
       <Button type="submit" busy={busy}>
-        {busy ? 'Saving…' : 'Save new password'}
+        {busy ? t('Saving…') : t('Save new password')}
       </Button>
     </form>
   )
@@ -211,13 +223,13 @@ export function ChangePassword({ portal, name, forced, onDone }: { portal: Porta
       <section className="auth-main">
         <div className="auth-card">
           <div className="auth-icon">
-            <Logo src={portal.config.brand.logo} name={portal.config.brand.name} size={64} />
+            <BrandMark portal={portal} big />
           </div>
-          <h2>Choose your password</h2>
-          <p className="muted">Hi {name.split(' ')[0]}. You signed in with a temporary password. Choose your own to continue.</p>
+          <h2>{t('Choose your password')}</h2>
+          <p className="muted">{t('Hi {name}. You signed in with a temporary password. Choose your own to continue.', { name: name.split(' ')[0] })}</p>
           {form}
           <button className="link" onClick={portal.signOut}>
-            Sign out
+            {t('Sign out')}
           </button>
         </div>
       </section>

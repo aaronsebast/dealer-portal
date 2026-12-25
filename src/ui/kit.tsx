@@ -1,6 +1,8 @@
 import { animate, AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { initials } from '../../shared/metrics.ts'
+import { t } from '../i18n.ts'
+export { ago, dateText } from '../i18n.ts'
 import { Icon, type IconName } from './icons.tsx'
 
 export function Card({ title, action, children, className = '', id }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string }) {
@@ -89,11 +91,11 @@ export function Num({ value, format }: { value: number; format: (n: number) => s
 }
 
 export function Delta({ value, digits = 2, suffix = '', better = 'higher' }: { value: number | null; digits?: number; suffix?: string; better?: 'higher' | 'lower' }) {
-  if (value === null || Math.abs(value) < 10 ** -digits / 2) return <span className="delta flat">No change</span>
+  if (value === null || Math.abs(value) < 10 ** -digits / 2) return <span className="delta flat">{t('No change')}</span>
   const good = better === 'higher' ? value > 0 : value < 0
   return (
     <span className={`delta ${good ? 'good' : 'bad'}`}>
-      <Icon name={value > 0 ? 'up' : 'down'} size={13} label={value > 0 ? 'Up' : 'Down'} />
+      <Icon name={value > 0 ? 'up' : 'down'} size={13} label={value > 0 ? t('Up') : t('Down')} />
       {Math.abs(value).toFixed(digits)}
       {suffix}
     </span>
@@ -125,7 +127,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       <div className="modal-body">
         <header>
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={() => ref.current?.close()} aria-label="Close">
+          <button className="icon-btn" onClick={() => ref.current?.close()} aria-label={t('Close')}>
             <Icon name="close" />
           </button>
         </header>
@@ -147,7 +149,7 @@ export function Drawer({ title, onClose, children }: { title: ReactNode; onClose
       <div className="drawer-body">
         <header>
           <div className="drawer-title">{title}</div>
-          <button className="icon-btn" onClick={() => ref.current?.close()} aria-label="Close">
+          <button className="icon-btn" onClick={() => ref.current?.close()} aria-label={t('Close')}>
             <Icon name="close" />
           </button>
         </header>
@@ -202,17 +204,6 @@ export function useNow(every = 1000) {
   return now
 }
 
-export function ago(at: number | null, now: number): string {
-  if (!at) return 'never'
-  const s = Math.max(0, Math.round((now - at) / 1000))
-  if (s < 10) return 'just now'
-  if (s < 60) return `${s} s ago`
-  if (s < 3600) return `${Math.round(s / 60)} min ago`
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`
-  return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-}
-
-export const dateText = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 export function copyText(text: string): Promise<boolean> {
   return navigator.clipboard?.writeText(text).then(

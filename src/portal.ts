@@ -117,8 +117,26 @@ function useServerPortal(): Portal {
 }
 
 /** The same screens and rules, running in the page with sample data and no server. */
+const LOGO_KEY = 'portal-demo-logo'
+const savedLogo = () => {
+  try {
+    return localStorage.getItem(LOGO_KEY)
+  } catch {
+    return null
+  }
+}
+
 function usePreviewPortal(): Portal {
-  const [data, setData] = useState(() => demoData(Date.now()))
+  // A logo uploaded in the demo stays in this browser only.
+  const [data, setData] = useState(() => ({ ...demoData(Date.now()), brand: { logo: savedLogo() } }))
+  useEffect(() => {
+    try {
+      if (data.brand.logo) localStorage.setItem(LOGO_KEY, data.brand.logo)
+      else localStorage.removeItem(LOGO_KEY)
+    } catch {
+      // Storage full or blocked: the logo lasts until the page reloads.
+    }
+  }, [data.brand.logo])
   const [me, setMe] = useState<string | null>(null)
   const count = useRef(0)
   useEffect(() => {
@@ -141,7 +159,7 @@ function usePreviewPortal(): Portal {
   return {
     status: me ? 'live' : 'signed-out',
     view,
-    config: { demo: true, brand: DEFAULT_CONFIG.brand, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
+    config: { demo: true, brand: { ...DEFAULT_CONFIG.brand, logo: data.brand.logo }, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
     async signIn(id, password) {
       const login = DEMO_LOGINS.find((l) => l.id === id.trim().toUpperCase())
       if (!login || password !== DEMO_PASSWORD) return 'That ID and password do not match.'
@@ -156,7 +174,7 @@ function usePreviewPortal(): Portal {
         let n = 0
         const ctx = { now: Date.now(), id: () => `p${Date.now().toString(36)}${n++}`, today: new Date().toLocaleDateString('en-CA') }
         const out = applyAction(dataRef.current, actor, action, ctx)
-        setData({ ...out.data, audit: [{ id: ctx.id(), at: ctx.now, actor: actor.name, actorId: actor.id, text: out.audit }, ...out.data.audit] })
+        setData({ ...out.data, audit: !out.audit ? out.data.audit : [{ id: ctx.id(), at: ctx.now, actor: actor.name, actorId: actor.id, text: out.audit }, ...out.data.audit] })
         const code = () => Array.from({ length: 4 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('')
         return { password: out.account?.create || out.account?.reset ? `${code()}-${code()}-${code()}` : undefined }
       } catch (e) {

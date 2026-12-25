@@ -2,23 +2,40 @@
 
 A live performance portal for live casino game presenters. Every dealer signs in to their own dashboard. Team managers see their team and every dealer. Operations managers run everything. The numbers come straight from each dealer's Google Sheet, checked every minute.
 
-This is an independent project. It uses no company branding and ships with a demo of made-up people only. The interface follows the Smart Up portal's design language: a deep purple sidebar with collapsible groups and a yellow active marker, search with Ctrl K, an updates bell, and purple (default) and light modes. Dealers can only view their numbers; nothing in a dealer's account can change a stat or an evaluation.
+This is an independent project. It ships with no company branding and a demo of made-up people only. The interface follows the Smart Up portal's design language: a deep purple sidebar with collapsible groups and a yellow active marker, search with Ctrl K, an updates bell, and purple (default) and light modes. Dealers can only view their numbers; nothing in a dealer's account can change a stat or an evaluation.
 
 ## What each person sees
 
-**Dealers**
-- Final score and rank for the month, with the change since last month
-- Blackjack POD, baccarat POD and wheel accuracy against their targets, evaluation, table hours, mistakes
-- Their monthly evaluations: every section, every item, remarks and the team manager's comment
-- Lucky points: 24 clear one mistake (adjustable), with the full history
-- Top 10 ranking. Tapping a name shows that dealer's stats next to theirs and what it takes to catch up
-- Plain-language pointers on where their points are, notices, and live updates
+The whole portal works in **English, Latvian and Russian**. Anyone can switch language at any time from the top bar or the sign-in page, and the choice is remembered on that device. Purple (default) and light modes.
 
-**Team managers**: everything above for every dealer, plus a team overview against the studio, a sortable member table, a needs-attention list, and notices to their own team.
+**Dealers** (view only, last 3 months)
+- **Home**: an urgent notice bar in red until they mark it as read, final score and rank (with a medal for 1st to 3rd), and six tiles: Blackjack POD, Baccarat POD, wheel accuracy, mistakes, total mistakes and lucky points. POD and wheel tiles turn green inside their target and red outside it, on their own as the numbers change.
+- **A page for each stat** (final score, BJ POD, BA POD, wheel, mistakes): this month against the two before, the target line, and the top 10 average.
+- **Lucky points** written out as a sum: points ÷ 24 = mistakes cleared, then mistakes − cleared = total mistakes. Example: 48 points and 5 mistakes leave 3.
+- **Evaluations**: every section and item, the team manager's comment, and any photos the team manager put in the evaluation tab (none, one or several), with a full-screen viewer.
+- **Ranking** by final score only, with animated gold, silver and bronze medals. Tapping a top 10 name shows only their final score, BJ POD, BA POD, wheel accuracy, mistakes and total mistakes. No evaluations, hours or lucky points, and no side-by-side comparison.
 
-**Operations managers**: everything, plus people and teams (add, import a list, reset passwords, turn accounts off), lucky points, rules and targets, sheet sync health, and an activity log. Every change shows up for everyone at once.
+**Team managers**: everything for every dealer, a team overview against the studio, and notices to their own team or chosen members of it.
 
-Other dealers' evaluations, comments and lucky points never leave the server for a dealer's browser. The server builds each person's view and sends only that.
+**Operations managers (admin)**:
+- Edit any number for any dealer and month. The edit shows everywhere at once, including the ranking, and can be undone to go back to the sheet's number.
+- Send notices to everyone, a team or selected people, as normal or urgent, and see who has read each one.
+- Weekly and monthly reports for every dealer, by team, downloadable as CSV.
+- Add, edit, turn off or delete people; teams; lucky points; targets; the company logo; sheet sync health; agents; and an activity log.
+
+The server builds each person's view and sends only that. A dealer's browser never receives another dealer's evaluations, comments, hours, lucky points, or who a notice was sent to.
+
+## The agents
+
+Each sync runs a set of automatic agents, one per duty: **BJ POD**, **Baccarat POD**, **Wheel accuracy**, **Lucky points and mistakes** (works out total mistakes), **Final score** (sets the ranking) and **Evaluation** (forms, photos, hours). Each one writes only its own numbers and holds back any value outside the normal range, keeping the last good one.
+
+The **LSK supervisor** reads every sheet a second, independent way and compares it with what the agents wrote, checks lucky point entries, notices when the sync stops or a sheet has not been read, keeps the ranking up to date, and posts problems on the admin's **Agents** page. Fixed problems close by themselves. It also checks every minute on its own, and an admin can run it on demand.
+
+The agents are rules written in code, not a chatbot, so the same sheet always gives the same numbers.
+
+## Company logo
+
+An operations manager uploads the logo under **Rules and logo**. It appears in the sidebar on a plate in the logo's own background colour, on the sign-in page, and on a black loading screen. In the in-browser demo the logo stays in that browser only. The repository and the public demo ship without any company logo; upload it only on the company's own approved deployment.
 
 ## Try the demo
 

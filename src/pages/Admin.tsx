@@ -4,7 +4,8 @@ import { luckyFor, monthName } from '../../shared/metrics.ts'
 import type { Person, Role, Settings, StaffView, Team, View } from '../../shared/types.ts'
 import type { Portal } from '../portal.ts'
 import type { ThemePref } from '../theme.ts'
-import { Notices } from '../ui/blocks.tsx'
+import { BrandCard } from './Control.tsx'
+import { getLang, LANGS, t, useLang } from '../i18n.ts'
 import { Icon } from '../ui/icons.tsx'
 import { ago, Avatar, Button, Card, copyText, dateText, Empty, Field, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
 import { ChangePassword } from './Login.tsx'
@@ -34,7 +35,7 @@ function ErrorLine({ error }: { error: string | null }) {
   return error ? (
     <p className="form-error" role="alert">
       <Icon name="alert" size={16} />
-      {error}
+      {t(error)}
     </p>
   ) : null
 }
@@ -46,7 +47,7 @@ function Confirm({ title, text, action, danger, onYes, onClose }: { title: strin
       <p>{text}</p>
       <div className="modal-actions">
         <Button kind="secondary" onClick={onClose}>
-          Cancel
+          {t('Cancel')}
         </Button>
         <Button
           kind={danger ? 'danger' : 'primary'}
@@ -68,9 +69,9 @@ function Confirm({ title, text, action, danger, onYes, onClose }: { title: strin
 function PasswordReveal({ id, name, password, onClose }: { id: string; name: string; password: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
-    <Modal title="Temporary password" onClose={onClose}>
+    <Modal title={t('Temporary password')} onClose={onClose}>
       <p>
-        Give this to {name} in person. They sign in with <b>{id}</b> and choose their own password straight away. It is shown only once.
+        {t('Give this to {name} in person. They sign in with {id} and choose their own password straight away. It is shown only once.', { name, id })}
       </p>
       <div className="secret">
         <code>{password}</code>
@@ -79,7 +80,7 @@ function PasswordReveal({ id, name, password, onClose }: { id: string; name: str
         </Button>
       </div>
       <div className="modal-actions">
-        <Button onClick={onClose}>Done</Button>
+        <Button onClick={onClose}>{t('Done')}</Button>
       </div>
     </Modal>
   )
@@ -121,29 +122,29 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
   return (
     <Modal title={person ? `Edit ${person.name}` : 'Add a person'} onClose={onClose}>
       <form onSubmit={save} className="form-grid">
-        <Field label="ID" hint="As on their sheet, like GP-27">
+        <Field label={t('ID')} hint={t('As on their sheet, like GP-27')}>
           {(id) => <input id={id} value={form.id} onChange={(e) => set({ id: e.target.value })} disabled={!!person} required autoCapitalize="characters" spellCheck={false} />}
         </Field>
-        <Field label="Full name">{(id) => <input id={id} value={form.name} onChange={(e) => set({ name: e.target.value })} required />}</Field>
-        <Field label="Role">
+        <Field label={t('Full name')}>{(id) => <input id={id} value={form.name} onChange={(e) => set({ name: e.target.value })} required />}</Field>
+        <Field label={t('Role')}>
           {(id) => (
             <select id={id} value={form.role} onChange={(e) => set({ role: e.target.value as Role })}>
               {(Object.keys(ROLE_NAMES) as Role[]).map((r) => (
                 <option key={r} value={r}>
-                  {ROLE_NAMES[r]}
+                  {t(ROLE_NAMES[r])}
                 </option>
               ))}
             </select>
           )}
         </Field>
         {form.role !== 'om' && (
-          <Field label="Team">
+          <Field label={t('Team')}>
             {(id) => (
               <select id={id} value={form.teamId} onChange={(e) => set({ teamId: e.target.value })}>
-                <option value="">No team</option>
-                {view.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
+                <option value="">{t('No team')}</option>
+                {view.teams.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
                   </option>
                 ))}
               </select>
@@ -152,8 +153,8 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
         )}
         {form.role === 'dealer' && (
           <div className="full">
-            <Field label="Google Sheet link" hint="Paste the address of this dealer’s own sheet. The sync reads it every minute.">
-              {(id) => <input id={id} value={form.sheet} onChange={(e) => set({ sheet: e.target.value })} placeholder="https://docs.google.com/spreadsheets/d/…" inputMode="url" />}
+            <Field label={t('Google Sheet link')} hint={t('Paste the address of this dealer’s own sheet. The sync reads it every minute.')}>
+              {(id) => <input id={id} value={form.sheet} onChange={(e) => set({ sheet: e.target.value })} placeholder={t('https://docs.google.com/spreadsheets/d/…')} inputMode="url" />}
             </Field>
           </div>
         )}
@@ -161,8 +162,8 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
           <label className="check full">
             <input type="checkbox" checked={form.active} onChange={(e) => set({ active: e.target.checked })} />
             <span>
-              Account active
-              <small>Turning it off signs them out and removes them from the ranking.</small>
+              {t('Account active')}
+              <small>{t('Turning it off signs them out and removes them from the ranking.')}</small>
             </span>
           </label>
         )}
@@ -172,11 +173,11 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
         <div className="modal-actions full">
           {person && (
             <Button type="button" kind="ghost" icon="key" onClick={() => setConfirmReset(true)}>
-              Reset password
+              {t('Reset password')}
             </Button>
           )}
           <Button type="button" kind="secondary" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button type="submit" busy={busy}>
             {person ? 'Save changes' : 'Add person'}
@@ -185,9 +186,9 @@ function PersonModal({ view, act, person, onClose }: { view: StaffView; act: Act
       </form>
       {confirmReset && person && (
         <Confirm
-          title="Reset password?"
+          title={t('Reset password?')}
           text={`${person.name} is signed out everywhere and gets a new temporary password.`}
-          action="Reset password"
+          action={t('Reset password')}
           onYes={async () => {
             const res = await run({ type: 'person.reset', id: person.id }, `Password reset for ${person.name}`)
             if (res?.password) setSecret(res.password)
@@ -211,9 +212,9 @@ function ImportModal({ view, act, onClose }: { view: StaffView; act: Act; onClos
         .map((l) => l.split(/\t|,/).map((c) => c.trim()))
         .filter((c) => c.some(Boolean))
         .map(([id = '', name = '', team = '', role = 'dealer', sheet = '']) => {
-          const t = view.teams.find((x) => x.name.toLowerCase() === team.toLowerCase())
+          const found = view.teams.find((x) => x.name.toLowerCase() === team.toLowerCase())
           const r = (Object.keys(ROLE_NAMES) as Role[]).find((k) => k === role.toLowerCase() || ROLE_NAMES[k].toLowerCase() === role.toLowerCase()) ?? null
-          let problem = !id || !name ? 'ID and name are needed' : team && !t ? `No team called ${team}` : !r ? `Unknown role ${role}` : ''
+          let problem = !id || !name ? 'ID and name are needed' : team && !found ? `No team called ${team}` : !r ? `Unknown role ${role}` : ''
           if (!problem && sheet) {
             try {
               sheetIdFrom(sheet)
@@ -221,21 +222,21 @@ function ImportModal({ view, act, onClose }: { view: StaffView; act: Act; onClos
               problem = 'Sheet link is not valid'
             }
           }
-          return { id: id.toUpperCase(), name, teamId: t?.id ?? null, role: r ?? 'dealer', sheet, problem }
+          return { id: id.toUpperCase(), name, teamId: found?.id ?? null, role: r ?? 'dealer', sheet, problem }
         }),
     [text, view.teams],
   )
   if (done)
     return (
-      <Modal title="Import finished" onClose={onClose} wide>
-        <p>Give each person their temporary password in person. They choose their own when they first sign in. This list is shown only once.</p>
+      <Modal title={t('Import finished')} onClose={onClose} wide>
+        <p>{t('Give each person their temporary password in person. They choose their own when they first sign in. This list is shown only once.')}</p>
         <div className="scroll">
           <table className="data">
             <thead>
               <tr>
-                <th className="left">ID</th>
-                <th className="left">Name</th>
-                <th className="left">Temporary password</th>
+                <th className="left">{t('ID')}</th>
+                <th className="left">{t('Name')}</th>
+                <th className="left">{t('Temporary password')}</th>
               </tr>
             </thead>
             <tbody>
@@ -253,15 +254,15 @@ function ImportModal({ view, act, onClose }: { view: StaffView; act: Act; onClos
           <Button kind="secondary" icon="copy" onClick={async () => setCopied(await copyText(done.filter((d) => d.password).map((d) => `${d.id}\t${d.name}\t${d.password}`).join('\n')))}>
             {copied ? 'Copied' : 'Copy all'}
           </Button>
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onClose}>{t('Done')}</Button>
         </div>
       </Modal>
     )
   const ready = rows.filter((r) => !r.problem)
   return (
-    <Modal title="Import people" onClose={onClose} wide>
-      <p className="muted">One person per line: ID, name, team, role, sheet link. Copy the columns straight from a spreadsheet. Role and sheet link are optional; role defaults to dealer.</p>
-      <Field label="People">
+    <Modal title={t('Import people')} onClose={onClose} wide>
+      <p className="muted">{t('One person per line: ID, name, team, role, sheet link. Copy the columns straight from a spreadsheet. Role and sheet link are optional; role defaults to dealer.')}</p>
+      <Field label={t('People')}>
         {(id) => <textarea id={id} rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'GP-27, Dana Example, Team A, dealer, https://docs.google.com/spreadsheets/d/…\nTM-05, Sam Example, Team B, team manager'} spellCheck={false} />}
       </Field>
       {rows.length > 0 && (
@@ -272,14 +273,14 @@ function ImportModal({ view, act, onClose }: { view: StaffView; act: Act; onClos
               <span>
                 {r.id || '?'} {r.name}
               </span>
-              <small>{r.problem || `${ROLE_NAMES[r.role]}${r.teamId ? `, ${view.teams.find((t) => t.id === r.teamId)!.name}` : ''}${r.sheet ? ', sheet linked' : ''}`}</small>
+              <small>{r.problem || `${ROLE_NAMES[r.role]}${r.teamId ? `, ${view.teams.find((x) => x.id === r.teamId)!.name}` : ''}${r.sheet ? ', sheet linked' : ''}`}</small>
             </li>
           ))}
         </ul>
       )}
       <div className="modal-actions">
         <Button kind="secondary" onClick={onClose}>
-          Cancel
+          {t('Cancel')}
         </Button>
         <Button
           disabled={!ready.length}
@@ -295,7 +296,7 @@ function ImportModal({ view, act, onClose }: { view: StaffView; act: Act; onClos
             setDone(out)
           }}
         >
-          Import {ready.length} {ready.length === 1 ? 'person' : 'people'}
+          {t('Import')}{' '}{ready.length} {ready.length === 1 ? 'person' : 'people'}
         </Button>
       </div>
     </Modal>
@@ -312,14 +313,14 @@ function TeamModal({ view, act, team, onClose }: { view: StaffView; act: Act; te
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (await run({ type: 'team.save', team: { id: team?.id ?? '', name, managerId: managerId || null } }, team ? 'Team saved' : 'Team added')) onClose()
+          if (await run({ type: 'team.save', team: { id: team?.id ?? '', name, managerId: managerId || null } }, team ? t('Team saved') : t('Team added'))) onClose()
         }}
       >
-        <Field label="Team name">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} required />}</Field>
-        <Field label="Team manager" hint="They see this team’s overview first.">
+        <Field label={t('Team name')}>{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} required />}</Field>
+        <Field label={t('Team manager')} hint={t('They see this team’s overview first.')}>
           {(id) => (
             <select id={id} value={managerId} onChange={(e) => setManager(e.target.value)}>
-              <option value="">No manager yet</option>
+              <option value="">{t('No manager yet')}</option>
               {managers.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.id})
@@ -331,7 +332,7 @@ function TeamModal({ view, act, team, onClose }: { view: StaffView; act: Act; te
         <ErrorLine error={error} />
         <div className="modal-actions">
           <Button type="button" kind="secondary" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button type="submit" busy={busy}>
             {team ? 'Save team' : 'Add team'}
@@ -350,47 +351,48 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
   const [editTeam, setEditTeam] = useState<Team | 'new' | null>(null)
   const [importing, setImporting] = useState(false)
   const [removeTeam, setRemoveTeam] = useState<Team | null>(null)
+  const [removePerson, setRemovePerson] = useState<Person | null>(null)
   const { run } = useRun(act)
   const people = view.people
     .filter((p) => (role === 'all' || p.role === role) && `${p.name} ${p.id}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(b.active) - Number(a.active) || a.role.localeCompare(b.role) || a.name.localeCompare(b.name))
-  const teamName = (id: string | null) => view.teams.find((t) => t.id === id)?.name ?? '–'
+  const teamName = (id: string | null) => view.teams.find((x) => x.id === id)?.name ?? '–'
   return (
     <div className="stack-page">
       <div className="toolbar">
-        <Segmented label="Show" value={tab} onChange={setTab} options={[{ value: 'people', label: `People (${view.people.length})` }, { value: 'teams', label: `Teams (${view.teams.length})` }]} />
+        <Segmented label={t('Show')} value={tab} onChange={setTab} options={[{ value: 'people', label: `${t('People')} (${view.people.length})` }, { value: 'teams', label: `${t('Teams')} (${view.teams.length})` }]} />
         <div className="toolbar-actions">
           {tab === 'people' ? (
             <>
               <Button kind="secondary" icon="list" onClick={() => setImporting(true)}>
-                Import list
+                {t('Import list')}
               </Button>
               <Button icon="plus" onClick={() => setEdit('new')}>
-                Add person
+                {t('Add person')}
               </Button>
             </>
           ) : (
             <Button icon="plus" onClick={() => setEditTeam('new')}>
-              Add team
+              {t('Add team')}
             </Button>
           )}
         </div>
       </div>
       {tab === 'people' ? (
         <Card
-          title="Everyone with access"
+          title={t('Everyone with access')}
           action={
             <div className="filters">
               <label className="search">
                 <Icon name="search" size={16} />
-                <span className="sr-only">Find a person</span>
-                <input id="people-search" type="search" placeholder="Name or ID" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <span className="sr-only">{t('Find a person')}</span>
+                <input id="people-search" type="search" placeholder={t('Name or ID')} value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
-              <select id="people-role" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as 'all' | Role)}>
-                <option value="all">All roles</option>
+              <select id="people-role" aria-label={t('Role')} value={role} onChange={(e) => setRole(e.target.value as 'all' | Role)}>
+                <option value="all">{t('All roles')}</option>
                 {(Object.keys(ROLE_NAMES) as Role[]).map((r) => (
                   <option key={r} value={r}>
-                    {ROLE_NAMES[r]}
+                    {t(ROLE_NAMES[r])}
                   </option>
                 ))}
               </select>
@@ -401,14 +403,14 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
             <table className="data people">
               <thead>
                 <tr>
-                  <th className="left name">Person</th>
-                  <th className="left">Role</th>
-                  <th className="left">Team</th>
-                  <th className="left">Sheet</th>
-                  <th className="left">Status</th>
-                  <th className="left">Last sign-in</th>
+                  <th className="left name">{t('Person')}</th>
+                  <th className="left">{t('Role')}</th>
+                  <th className="left">{t('Team')}</th>
+                  <th className="left">{t('Sheet')}</th>
+                  <th className="left">{t('Status')}</th>
+                  <th className="left">{t('Last sign-in')}</th>
                   <th>
-                    <span className="sr-only">Edit</span>
+                    <span className="sr-only">{t('Edit')}</span>
                   </th>
                 </tr>
               </thead>
@@ -426,46 +428,53 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
                           </span>
                         </span>
                       </th>
-                      <td className="left">{ROLE_NAMES[p.role]}</td>
+                      <td className="left">{t(ROLE_NAMES[p.role])}</td>
                       <td className="left">{p.role === 'om' ? '–' : teamName(p.teamId)}</td>
-                      <td className="left">{p.role !== 'dealer' ? '–' : p.sheetId ? <Pill tone="good" icon="check">Linked</Pill> : <Pill tone="warn">Not linked</Pill>}</td>
-                      <td className="left">{!p.active ? <Pill>Turned off</Pill> : acc?.mustChange ? <Pill tone="brass">Awaiting first sign-in</Pill> : <Pill tone="good">Active</Pill>}</td>
+                      <td className="left">{p.role !== 'dealer' ? '–' : p.sheetId ? <Pill tone="good" icon="check">{t('Linked')}</Pill> : <Pill tone="warn">{t('Not linked')}</Pill>}</td>
+                      <td className="left">{!p.active ? <Pill>{t('Turned off')}</Pill> : acc?.mustChange ? <Pill tone="brass">{t('Awaiting first sign-in')}</Pill> : <Pill tone="good">{t('Active')}</Pill>}</td>
                       <td className="left muted">{acc?.lastLogin ? ago(acc.lastLogin, now) : 'Never'}</td>
                       <td>
-                        <button className="icon-btn" onClick={() => setEdit(p)} aria-label={`Edit ${p.name}`}>
-                          <Icon name="edit" size={17} />
-                        </button>
+                        <span className="row-actions">
+                          <button className="icon-btn" onClick={() => setEdit(p)} aria-label={`${t('Edit')} ${p.name}`}>
+                            <Icon name="edit" size={17} />
+                          </button>
+                          {p.id !== view.me.id && (
+                            <button className="icon-btn danger" onClick={() => setRemovePerson(p)} aria-label={`${t('Delete')} ${p.name}`}>
+                              <Icon name="trash" size={17} />
+                            </button>
+                          )}
+                        </span>
                       </td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
-            {!people.length && <Empty icon="search" title="Nobody matches" />}
+            {!people.length && <Empty icon="search" title={t('Nobody matches')} />}
           </div>
         </Card>
       ) : (
         <div className="team-grid">
-          {view.teams.map((t) => {
-            const members = view.people.filter((p) => p.teamId === t.id && p.role === 'dealer' && p.active)
-            const manager = view.people.find((p) => p.id === t.managerId)
+          {view.teams.map((team) => {
+            const members = view.people.filter((p) => p.teamId === team.id && p.role === 'dealer' && p.active)
+            const manager = view.people.find((p) => p.id === team.managerId)
             return (
-              <Card key={t.id} title={t.name} action={
+              <Card key={team.id} title={team.name} action={
                 <div className="row-actions">
-                  <button className="icon-btn" onClick={() => setEditTeam(t)} aria-label={`Edit ${t.name}`}>
+                  <button className="icon-btn" onClick={() => setEditTeam(team)} aria-label={`${t('Edit')} ${team.name}`}>
                     <Icon name="edit" size={17} />
                   </button>
-                  <button className="icon-btn" onClick={() => setRemoveTeam(t)} aria-label={`Delete ${t.name}`}>
+                  <button className="icon-btn" onClick={() => setRemoveTeam(team)} aria-label={`${t('Delete')} ${team.name}`}>
                     <Icon name="trash" size={17} />
                   </button>
                 </div>
               }>
                 <p className="team-manager">
                   <Icon name="user" size={16} />
-                  {manager ? manager.name : 'No manager yet'}
+                  {manager ? manager.name : t('No manager yet')}
                 </p>
                 <p className="team-count">
-                  <b>{members.length}</b> dealers
+                  <b>{members.length}</b>{' '}{t('dealers')}
                 </p>
                 <div className="avatar-row" aria-hidden="true">
                   {members.slice(0, 8).map((m) => (
@@ -476,14 +485,24 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
               </Card>
             )
           })}
-          {!view.teams.length && <Empty icon="users" title="No teams yet">Add a team, then give it a manager and dealers.</Empty>}
+          {!view.teams.length && <Empty icon="users" title={t('No teams yet')}>{t('Add a team, then give it a manager and dealers.')}</Empty>}
         </div>
       )}
       {edit && <PersonModal view={view} act={act} person={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
       {editTeam && <TeamModal view={view} act={act} team={editTeam === 'new' ? null : editTeam} onClose={() => setEditTeam(null)} />}
       {importing && <ImportModal view={view} act={act} onClose={() => setImporting(false)} />}
+      {removePerson && (
+        <Confirm
+          title={t('Delete {name}?', { name: removePerson.name })}
+          text={t('Their sign-in, stats, evaluations and lucky points are removed from the portal. Their Google Sheet is not touched. To keep the history, turn the account off instead.')}
+          action={t('Delete for good')}
+          danger
+          onYes={() => run({ type: 'person.delete', id: removePerson.id }, t('{name} was deleted', { name: removePerson.name }))}
+          onClose={() => setRemovePerson(null)}
+        />
+      )}
       {removeTeam && (
-        <Confirm title={`Delete ${removeTeam.name}?`} text="Only empty teams can be deleted. Move its dealers first." action="Delete team" danger onYes={() => run({ type: 'team.delete', id: removeTeam.id }, 'Team deleted')} onClose={() => setRemoveTeam(null)} />
+        <Confirm title={t('Delete {name}?', { name: removeTeam.name })} text={t('Only empty teams can be deleted. Move its dealers first.')} action={t('Delete team')} danger onYes={() => run({ type: 'team.delete', id: removeTeam.id }, t('Team deleted'))} onClose={() => setRemoveTeam(null)} />
       )}
     </div>
   )
@@ -512,7 +531,7 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
     .slice(0, 6)
   return (
     <div className="page-grid">
-      <Card title="Give lucky points" className="wide">
+      <Card title={t('Give lucky points')} className="wide">
         <form
           className="form-grid"
           onSubmit={async (e) => {
@@ -522,10 +541,10 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
             if (ok) setForm((f) => ({ ...f, dealerId: '', other: '' }))
           }}
         >
-          <Field label="Dealer">
+          <Field label={t('Dealer')}>
             {(id) => (
               <select id={id} value={form.dealerId} onChange={(e) => setForm({ ...form, dealerId: e.target.value })} required>
-                <option value="">Choose a dealer</option>
+                <option value="">{t('Choose a dealer')}</option>
                 {dealers.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name} ({d.id})
@@ -534,36 +553,38 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
               </select>
             )}
           </Field>
-          <Field label="Points" hint={`${view.settings.luckyPerMistake} points clear one mistake. Use a minus number to correct.`}>
+          <Field label={t('Points')} hint={`${view.settings.luckyPerMistake} points clear one mistake. Use a minus number to correct.`}>
             {(id) => <input id={id} type="number" inputMode="numeric" min={-240} max={240} step={1} value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} required />}
           </Field>
-          <Field label="Reason">
+          <Field label={t('Reason')}>
             {(id) => (
               <select id={id} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })}>
                 {[...REASONS, 'Other'].map((r) => (
-                  <option key={r}>{r}</option>
+                  <option key={r} value={r}>
+                    {t(r)}
+                  </option>
                 ))}
               </select>
             )}
           </Field>
-          <Field label="Date">{(id) => <input id={id} type="date" max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />}</Field>
+          <Field label={t('Date')}>{(id) => <input id={id} type="date" max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />}</Field>
           {form.reason === 'Other' && (
             <div className="full">
-              <Field label="Describe the reason">{(id) => <input id={id} value={form.other} onChange={(e) => setForm({ ...form, other: e.target.value })} required maxLength={80} />}</Field>
+              <Field label={t('Describe the reason')}>{(id) => <input id={id} value={form.other} onChange={(e) => setForm({ ...form, other: e.target.value })} required maxLength={80} />}</Field>
             </div>
           )}
           <div className="full">
             <ErrorLine error={error} />
           </div>
           <div className="full form-actions">
-            <p className="muted small">Pit bosses and Scheduling can also add points in the Lucky points tab of the sync sheet.</p>
+            <p className="muted small">{t('Pit bosses and Scheduling can also add points in the Lucky points tab of the sync sheet.')}</p>
             <Button type="submit" icon="clover" busy={busy}>
-              Add points
+              {t('Add points')}
             </Button>
           </div>
         </form>
       </Card>
-      <Card title={`Most points in ${monthName(month)}`} className="side">
+      <Card title={t('Most points in {month}', { month: monthName(month, false, getLang()) })} className="side">
         {leaders.length ? (
           <ol className="leaders">
             {leaders.map(({ p, s }) => (
@@ -575,27 +596,27 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
             ))}
           </ol>
         ) : (
-          <p className="muted">No lucky points yet this month.</p>
+          <p className="muted">{t('No lucky points yet this month.')}</p>
         )}
       </Card>
       <Card
-        title={`All entries for ${monthName(month)}`}
+        title={t('All entries for {month}', { month: monthName(month, false, getLang()) })}
         className="span-all"
-        action={<Segmented label="Source" value={source} onChange={setSource} options={[{ value: 'all', label: 'All' }, { value: 'sheet', label: 'From sheet' }, { value: 'portal', label: 'From portal' }]} />}
+        action={<Segmented label={t('Source')} value={source} onChange={setSource} options={[{ value: 'all', label: t('All') }, { value: 'sheet', label: t('From sheet') }, { value: 'portal', label: t('From portal') }]} />}
       >
         {entries.length ? (
           <div className="scroll">
             <table className="data">
               <thead>
                 <tr>
-                  <th className="left">Date</th>
-                  <th className="left name">Dealer</th>
-                  <th>Points</th>
-                  <th className="left">Reason</th>
-                  <th className="left">Added by</th>
-                  <th className="left">Source</th>
+                  <th className="left">{t('Date')}</th>
+                  <th className="left name">{t('Dealer')}</th>
+                  <th>{t('Points')}</th>
+                  <th className="left">{t('Reason')}</th>
+                  <th className="left">{t('Added by')}</th>
+                  <th className="left">{t('Source')}</th>
                   <th>
-                    <span className="sr-only">Remove</span>
+                    <span className="sr-only">{t('Remove')}</span>
                   </th>
                 </tr>
               </thead>
@@ -614,10 +635,10 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
                     </td>
                     <td className="left">{e.reason}</td>
                     <td className="left">{e.by}</td>
-                    <td className="left">{e.source === 'sheet' ? <Pill>Sheet</Pill> : <Pill tone="brass">Portal</Pill>}</td>
+                    <td className="left">{e.source === 'sheet' ? <Pill>{t('Sheet')}</Pill> : <Pill tone="brass">{t('Portal')}</Pill>}</td>
                     <td>
                       {e.source === 'portal' && (
-                        <button className="icon-btn" onClick={() => setRemove(e.id)} aria-label="Remove entry">
+                        <button className="icon-btn" onClick={() => setRemove(e.id)} aria-label={t('Remove entry')}>
                           <Icon name="trash" size={16} />
                         </button>
                       )}
@@ -628,68 +649,15 @@ export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; mo
             </table>
           </div>
         ) : (
-          <Empty icon="clover" title="No entries for this month" />
+          <Empty icon="clover" title={t('No entries for this month')} />
         )}
       </Card>
-      {remove && <Confirm title="Remove these points?" text="The dealer’s total for the month goes down straight away." action="Remove" danger onYes={() => run({ type: 'lucky.remove', id: remove }, 'Entry removed')} onClose={() => setRemove(null)} />}
+      {remove && <Confirm title={t('Remove these points?')} text={t('The dealer’s total for the month goes down straight away.')} action={t('Remove')} danger onYes={() => run({ type: 'lucky.remove', id: remove }, t('Entry removed'))} onClose={() => setRemove(null)} />}
     </div>
   )
 }
 
 // Notices
-
-export function NoticesPage({ view, act, now }: { view: View; act: Act; now: number }) {
-  const { run, busy, error } = useRun(act)
-  const om = view.me.role === 'om'
-  const canPost = om || (view.me.role === 'tm' && view.me.teamId)
-  const [form, setForm] = useState({ title: '', body: '', audience: om ? 'all' : (view.me.teamId ?? ''), pinned: false })
-  const [remove, setRemove] = useState<string | null>(null)
-  return (
-    <div className="page-grid">
-      <Card title="Notice board" className={canPost ? 'wide' : 'span-all'}>
-        <Notices notices={view.announcements} now={now} teams={view.teams} onDelete={setRemove} canDelete={(n) => om || n.byId === view.me.id} />
-      </Card>
-      {canPost && (
-        <Card title="Post a notice" className="side">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (await run({ type: 'notice.create', ...form }, 'Notice posted')) setForm((f) => ({ ...f, title: '', body: '', pinned: false }))
-            }}
-          >
-            <Field label="Title">{(id) => <input id={id} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={90} />}</Field>
-            <Field label="Message">{(id) => <textarea id={id} rows={5} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} required maxLength={1200} />}</Field>
-            <Field label="Who sees it">
-              {(id) => (
-                <select id={id} value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value })} disabled={!om}>
-                  {om && <option value="all">Everyone</option>}
-                  {view.teams
-                    .filter((t) => om || t.id === view.me.teamId)
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} only
-                      </option>
-                    ))}
-                </select>
-              )}
-            </Field>
-            {om && (
-              <label className="check">
-                <input type="checkbox" checked={form.pinned} onChange={(e) => setForm({ ...form, pinned: e.target.checked })} />
-                <span>Pin to the top</span>
-              </label>
-            )}
-            <ErrorLine error={error} />
-            <Button type="submit" icon="megaphone" busy={busy}>
-              Post notice
-            </Button>
-          </form>
-        </Card>
-      )}
-      {remove && <Confirm title="Remove this notice?" text="It disappears for everyone straight away." action="Remove" danger onYes={() => run({ type: 'notice.delete', id: remove }, 'Notice removed')} onClose={() => setRemove(null)} />}
-    </div>
-  )
-}
 
 // Rules and targets
 
@@ -707,44 +675,47 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
   })
   return (
     <div className="page-grid">
-      <Card title="Targets and lucky points" className="wide">
+      <Card title={t('Targets and lucky points')} className="wide">
         <form
           className="form-grid"
           onSubmit={async (e) => {
             e.preventDefault()
-            await run({ type: 'settings.update', settings: settings() }, 'Saved. Everyone sees the new rules now.')
+            await run({ type: 'settings.update', settings: settings() }, t('Saved. Everyone sees the new rules now.'))
           }}
         >
-          <Field label="Blackjack POD target" hint="A dealer is on target below this.">
+          <Field label={t('Blackjack POD target')} hint={t('A dealer is on target below this.')}>
             {(id) => <input id={id} type="number" step="0.01" min="0.01" inputMode="decimal" value={form.bjPod} onChange={(e) => setForm({ ...form, bjPod: e.target.value })} required />}
           </Field>
-          <Field label="Baccarat POD target" hint="A dealer is on target below this.">
+          <Field label={t('Baccarat POD target')} hint={t('A dealer is on target below this.')}>
             {(id) => <input id={id} type="number" step="0.1" min="0.1" inputMode="decimal" value={form.baPod} onChange={(e) => setForm({ ...form, baPod: e.target.value })} required />}
           </Field>
-          <Field label="Wheel accuracy target, %" hint="A dealer is on target above this.">
+          <Field label={t('Wheel accuracy target, %')} hint={t('A dealer is on target above this.')}>
             {(id) => <input id={id} type="number" step="0.1" min="0.1" max="99.9" inputMode="decimal" value={form.wheel} onChange={(e) => setForm({ ...form, wheel: e.target.value })} required />}
           </Field>
-          <Field label="Lucky points per mistake" hint="This many points clear one mistake.">
+          <Field label={t('Lucky points per mistake')} hint={t('This many points clear one mistake.')}>
             {(id) => <input id={id} type="number" step="1" min="1" max="1000" inputMode="numeric" value={form.per} onChange={(e) => setForm({ ...form, per: e.target.value })} required />}
           </Field>
           <div className="full">
             <ErrorLine error={error} />
           </div>
           <div className="full form-actions">
-            <p className="muted small">Changes apply instantly for every signed-in person and are kept in the activity log.</p>
+            <p className="muted small">{t('Changes apply instantly for every signed-in person and are kept in the activity log.')}</p>
             <Button type="submit" busy={busy}>
-              Save rules
+              {t('Save rules')}
             </Button>
           </div>
         </form>
       </Card>
-      <Card title="Where numbers come from" className="side">
+      <div className="side stack-side">
+      <BrandCard view={view} act={act} name={t('Company logo')} />
+      <Card title={t('Where numbers come from')}>
         <ul className="plain-list">
-          <li>The final score, PODs, wheel accuracy, hours and mistakes come from the Results tab of each dealer’s sheet.</li>
-          <li>Evaluations come from the monthly tabs, such as December 2026.</li>
-          <li>Targets here decide what shows as on or off target. They do not change the final score, which the sheet works out.</li>
+          <li>{t('The final score, PODs, wheel accuracy, hours and mistakes come from the Results tab of each dealer’s sheet.')}</li>
+          <li>{t('Evaluations come from the monthly tabs, such as December 2026.')}</li>
+          <li>{t('Targets here decide what shows as on or off target. They do not change the final score, which the sheet works out.')}</li>
         </ul>
       </Card>
+      </div>
     </div>
   )
 }
@@ -761,12 +732,12 @@ export function SyncPage({ view, now }: { view: StaffView; now: number }) {
   const origin = typeof location !== 'undefined' ? location.origin : ''
   return (
     <div className="page-grid">
-      <Card title="Status" className="wide">
+      <Card title={t('Status')} className="wide">
         <div className={`sync-state big ${stale ? 'bad' : 'good'}`}>
           <Icon name={stale ? 'alert' : 'sync'} size={28} />
           <div>
             <b>{stale ? 'The sync has not run for a while' : 'Syncing every minute'}</b>
-            <small>Last run {ago(sync.lastAt, now)}. Each run reads only the sheets that changed.</small>
+            <small>{t('Last run {ago}. Each run reads only the sheets that changed.', { ago: ago(sync.lastAt, now) })}</small>
           </div>
         </div>
         {sync.problems.length > 0 && (
@@ -780,25 +751,25 @@ export function SyncPage({ view, now }: { view: StaffView; now: number }) {
           </ul>
         )}
       </Card>
-      <Card title="Set up" className="side">
+      <Card title={t('Set up')} className="side">
         <ol className="steps">
-          <li>Make one Google Sheet for the sync, owned by an account that can open every dealer sheet.</li>
-          <li>Open Extensions, then Apps Script, and paste the script from the project’s google-sheet folder.</li>
+          <li>{t('Make one Google Sheet for the sync, owned by an account that can open every dealer sheet.')}</li>
+          <li>{t('Open Extensions, then Apps Script, and paste the script from the project’s google-sheet folder.')}</li>
           <li>
-            In Script Properties add PORTAL_URL <code>{origin || 'https://…'}</code> and SYNC_TOKEN from the server settings.
+            {t('In Script Properties add PORTAL_URL and SYNC_TOKEN from the server settings.')} <code>{origin || 'https://…'}</code>
           </li>
-          <li>Run Set up once. It adds the Lucky points tab and the every-minute timer.</li>
+          <li>{t('Run Set up once. It adds the Lucky points tab and the every-minute timer.')}</li>
         </ol>
       </Card>
-      <Card title={`Dealer sheets (${dealers.filter((d) => d.sheetId).length} of ${dealers.length} linked)`} className="span-all">
+      <Card title={t('Dealer sheets ({a} of {b} linked)', { a: dealers.filter((d) => d.sheetId).length, b: dealers.length })} className="span-all">
         <div className="scroll">
           <table className="data">
             <thead>
               <tr>
-                <th className="left name">Dealer</th>
-                <th className="left">Sheet</th>
-                <th className="left">Last read</th>
-                <th className="left">Problems</th>
+                <th className="left name">{t('Dealer')}</th>
+                <th className="left">{t('Sheet')}</th>
+                <th className="left">{t('Last read')}</th>
+                <th className="left">{t('Problems')}</th>
               </tr>
             </thead>
             <tbody>
@@ -814,12 +785,12 @@ export function SyncPage({ view, now }: { view: StaffView; now: number }) {
                   </th>
                   <td className="left">
                     {!p.sheetId ? (
-                      <Pill tone="warn">Not linked</Pill>
+                      <Pill tone="warn">{t('Not linked')}</Pill>
                     ) : view.sample ? (
-                      <Pill tone="good" icon="check">Linked</Pill>
+                      <Pill tone="good" icon="check">{t('Linked')}</Pill>
                     ) : (
                       <a className="link" href={`https://docs.google.com/spreadsheets/d/${p.sheetId}/edit`} target="_blank" rel="noreferrer noopener">
-                        Open sheet <Icon name="external" size={13} />
+                        {t('Open sheet')}{' '}<Icon name="external" size={13} />
                       </a>
                     )}
                   </td>
@@ -832,7 +803,7 @@ export function SyncPage({ view, now }: { view: StaffView; now: number }) {
                         ))}
                       </ul>
                     ) : (
-                      <span className="muted">None</span>
+                      <span className="muted">{t('None')}</span>
                     )}
                   </td>
                 </tr>
@@ -850,16 +821,16 @@ export function Activity({ view, now }: { view: StaffView; now: number }) {
   const list = (view.audit ?? []).filter((a) => `${a.actor} ${a.text}`.toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <Card
-      title="Activity log"
+      title={t('Activity log')}
       action={
         <label className="search">
           <Icon name="search" size={16} />
-          <span className="sr-only">Search the log</span>
-          <input id="audit-search" type="search" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <span className="sr-only">{t('Search the log')}</span>
+          <input id="audit-search" type="search" placeholder={t('Search')} value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
       }
     >
-      <p className="muted small">Every change made in the portal, newest first. Kept for the last 2,000 changes.</p>
+      <p className="muted small">{t('Every change made in the portal, newest first. Kept for the last 2,000 changes.')}</p>
       {list.length ? (
         <ol className="audit">
           {list.map((a) => (
@@ -875,42 +846,45 @@ export function Activity({ view, now }: { view: StaffView; now: number }) {
           ))}
         </ol>
       ) : (
-        <Empty icon="history" title="Nothing logged yet" />
+        <Empty icon="history" title={t('Nothing logged yet')} />
       )}
     </Card>
   )
 }
 
 export function Account({ view, portal, theme, setTheme }: { view: View; portal: Portal; theme: ThemePref; setTheme: (t: ThemePref) => void }) {
+  const [lang, setLang] = useLang()
   return (
     <div className="page-grid">
-      <Card title="Your details" className="wide">
+      <Card title={t('Your details')} className="wide">
         <div className="profile-head">
           <Avatar name={view.me.name} size={64} me />
           <div>
             <h3>{view.me.name}</h3>
             <p className="muted">
-              {view.me.id}, {ROLE_NAMES[view.me.role]}
+              {view.me.id}, {t(ROLE_NAMES[view.me.role])}
               {view.teamName ? `, ${view.teamName}` : ''}
             </p>
           </div>
         </div>
-        <p className="muted small">Your name, ID, role and team are managed by operations managers.</p>
+        <p className="muted small">{t('Your name, ID, role and team are managed by operations managers.')}</p>
       </Card>
-      <Card title="Appearance" className="side">
+      <Card title={t('Appearance')} className="side">
         <Segmented
-          label="Theme"
+          label={t('Theme')}
           value={theme}
           onChange={setTheme}
           options={[
-            { value: 'light', label: 'Light', icon: 'sun' },
-            { value: 'dark', label: 'Dark', icon: 'moon' },
-            { value: 'system', label: 'Device', icon: 'monitor' },
+            { value: 'light', label: t('Light'), icon: 'sun' },
+            { value: 'dark', label: t('Dark'), icon: 'moon' },
+            { value: 'system', label: t('Device'), icon: 'monitor' },
           ]}
         />
+        <h3 className="card-sub">{t('Language')}</h3>
+        <Segmented label={t('Language')} value={lang} onChange={setLang} options={LANGS.map((l) => ({ value: l.id, label: l.name }))} />
       </Card>
-      <Card title="Change password" className="wide">
-        {portal.config.demo ? <p className="muted">Passwords cannot be changed in the demo.</p> : <ChangePassword portal={portal} name={view.me.name} />}
+      <Card title={t('Change password')} className="wide">
+        {portal.config.demo ? <p className="muted">{t('Passwords cannot be changed in the demo.')}</p> : <ChangePassword portal={portal} name={view.me.name} />}
       </Card>
     </div>
   )

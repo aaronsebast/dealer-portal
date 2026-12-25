@@ -183,6 +183,8 @@ export interface Data {
   agents: Record<AgentId, AgentStatus>
   alerts: Alert[]
   history: Record<string, DaySnapshot>
+  /** The company logo an admin uploaded: an address on the server, or a data URL in the demo. */
+  brand: { logo: string | null }
   sample: boolean
   updatedAt: number
 }
@@ -247,6 +249,7 @@ interface BaseView {
   feed: FeedEvent[]
   syncedAt: number | null
   updatedAt: number
+  brandLogo: string | null
   sample: boolean
 }
 

@@ -241,6 +241,7 @@ export function demoData(now: number): Data {
     agents,
     alerts,
     history: {},
+    brand: { logo: null },
     sample: true,
     updatedAt: now,
   }

@@ -19,6 +19,7 @@ export type Action =
   | { type: 'team.delete'; id: string }
   | { type: 'alert.resolve'; id: string | 'all' }
   | { type: 'lsk.run' }
+  | { type: 'brand.logo'; logo: string | null }
 
 export class ActionError extends Error {}
 
@@ -81,6 +82,7 @@ function checkPerson(data: Data, p: Omit<Person, 'active'>, isNew: boolean) {
 }
 
 const activeManagers = (people: Person[]) => people.filter((p) => p.role === 'om' && p.active)
+const LOGO_DATA = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 /** Every change made in the portal goes through here, for the server and the demo alike. */
@@ -281,6 +283,11 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       if (!open.length) fail('That message is already closed.')
       const ids = new Set(open.map((a) => a.id))
       return done({ ...data, alerts: data.alerts.map((a) => (ids.has(a.id) ? { ...a, resolved: true } : a)) }, `Closed ${open.length} message(s) from the LSK supervisor`)
+    }
+    case 'brand.logo': {
+      const logo = action.logo
+      if (logo !== null && !(typeof logo === 'string' && (LOGO_DATA.test(logo) ? logo.length <= 2_000_000 : /^\/brand-logo\?v=[a-f0-9]{8,64}$/.test(logo)))) fail('Use a PNG, JPG or WebP picture under 1.5 MB.')
+      return done({ ...data, brand: { logo } }, logo ? 'Changed the company logo' : 'Removed the company logo')
     }
     case 'lsk.run': {
       const next = watch(data, ctx.now, ctx.id)
