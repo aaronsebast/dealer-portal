@@ -1,6 +1,6 @@
-import { addFeed, diffResults, luckyEvent } from './ingest.ts'
+import { addFeed, diffResults, luckyEvent, makeAgents, snapshot } from './agents.ts'
 import { DEFAULT_SETTINGS, emptyResult } from './metrics.ts'
-import type { Announcement, AuditEntry, Data, EvalSection, Evaluation, LuckyEntry, MonthResult, Person, Team } from './types.ts'
+import type { Alert, Announcement, AuditEntry, Data, EvalImage, EvalSection, Evaluation, LuckyEntry, MonthResult, Person, Team } from './types.ts'
 
 /*
   Made-up studio for demos. Every person, number and comment here is invented.
@@ -89,8 +89,17 @@ export function demoScore(r: MonthResult): number {
     12 * clamp01((36 - (r.baPod ?? 36)) / 5) +
     (r.wheel === null ? 6 : 10 * clamp01((r.wheel - 0.5) / 0.45)) +
     (r.hours ?? 0) / 40 -
-    4.5 * (r.mistakes ?? 0)
+    2.2 * (r.mistakes ?? 0)
   return r2(Math.max(5, score))
+}
+
+/** Drawn stand-ins for the photos a team manager sometimes adds to an evaluation. */
+function photo(kind: 'card' | 'spin'): string {
+  const svg =
+    kind === 'card'
+      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#16261f"/><path d="M40 60h560v40c0 150-125 260-280 260S40 250 40 100z" fill="#1f5a43"/><path d="M90 110h460" stroke="#d9c58a" stroke-width="3" stroke-dasharray="10 8" fill="none"/>${[150, 245, 340, 435].map((x) => `<rect x="${x}" y="190" width="56" height="78" rx="6" fill="none" stroke="#d9c58a" stroke-width="2" opacity=".6"/>`).join('')}<rect x="252" y="200" width="56" height="78" rx="6" fill="#f4f1ea"/><rect x="455" y="226" width="56" height="78" rx="6" fill="#f4f1ea" transform="rotate(14 483 265)"/><circle cx="486" cy="262" r="62" fill="none" stroke="#ff4d5e" stroke-width="5"/></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#1b1424"/><circle cx="320" cy="200" r="160" fill="#3a2a1a"/><circle cx="320" cy="200" r="132" fill="#1d1d1d" stroke="#c8a24a" stroke-width="4"/>${Array.from({ length: 37 }, (_, i) => `<path d="M320 200 L${(320 + 132 * Math.cos((i * 2 * Math.PI) / 37)).toFixed(1)} ${(200 + 132 * Math.sin((i * 2 * Math.PI) / 37)).toFixed(1)} A132 132 0 0 1 ${(320 + 132 * Math.cos(((i + 1) * 2 * Math.PI) / 37)).toFixed(1)} ${(200 + 132 * Math.sin(((i + 1) * 2 * Math.PI) / 37)).toFixed(1)}Z" fill="${i === 0 ? '#1f8a4c' : i % 2 ? '#b3202f' : '#121212'}"/>`).join('')}<circle cx="320" cy="200" r="70" fill="#5a3c20"/><circle cx="430" cy="128" r="9" fill="#fff"/><path d="M180 330 C 250 360, 390 360, 460 320" stroke="#ff4d5e" stroke-width="5" fill="none" stroke-dasharray="14 10"/></svg>`
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
 function evaluation(month: string, skill: number, rand: () => number, tm: string): Evaluation {
@@ -110,11 +119,15 @@ function evaluation(month: string, skill: number, rand: () => number, tm: string
   const advice = failed.slice(0, 2).map((f) => NOTES[f]![1])
   const comment = [pick(OPENERS), ...advice, pick(CLOSERS)].join('\n\n')
   const day = 3 + Math.floor(rand() * 20)
+  const images: EvalImage[] = []
+  if (failed.includes('Card placement / spin instructions')) images.push({ src: photo('card'), caption: 'Card placed outside the marked area' })
+  if (failed.includes('Dealing / spinning technique')) images.push({ src: photo('spin'), caption: 'Spin from the right side, under the required revolutions' })
   return {
     month,
     score: Math.round(score / 2.5) * 2.5,
     sections,
     comment,
+    images,
     details: [
       { label: 'Date', value: `${String(day).padStart(2, '0')}.${month.slice(5)}.${month.slice(0, 4)}` },
       { label: 'Game', value: pick(['Roulette', 'Blackjack', 'Baccarat']) },
@@ -156,7 +169,7 @@ export function demoData(now: number): Data {
       const s = clamp01(skill + growth * m + (rand() - 0.5) * 0.12)
       const ev = evaluation(month, s, rand, tm)
       const partial = month === CURRENT ? 0.76 : 1
-      const mistakes = Math.max(0, Math.round((1 - s) * 3.2 * rand() - 0.4))
+      const mistakes = id === 'GP-112' && month === CURRENT ? 5 : Math.max(0, Math.round((1 - s) * 4.4 * rand() - 0.3))
       const r: MonthResult = {
         ...emptyResult(month),
         bjPod: r2(3.32 + (1 - s) * 0.78 + (rand() - 0.5) * 0.22),
@@ -165,7 +178,7 @@ export function demoData(now: number): Data {
         evaluation: ev.score,
         hours: Math.round((88 + rand() * 72) * partial * 2) / 2,
         mistakes,
-        totalMistakes: mistakes + Math.floor(rand() * 3),
+        totalMistakes: null,
       }
       r.finalScore = demoScore(r)
       results[id]!.unshift(r)
@@ -178,23 +191,40 @@ export function demoData(now: number): Data {
       }
     })
   })
-  // The demo dealer sits a few points short of the next lucky block, so the progress ring has something to show.
-  lucky.push({ id: 'seed-demo-1', dealerId: 'GP-112', date: '2026-12-06', points: 24, reason: 'Extra shift', by: 'Scheduling', source: 'sheet' })
-  lucky.push({ id: 'seed-demo-2', dealerId: 'GP-112', date: '2026-12-15', points: 12, reason: 'Took an emergency table', by: 'Pit boss', source: 'sheet' })
+  // The demo dealer matches the worked example: 5 mistakes and 52 lucky points, so 2 are cleared and 3 remain.
+  for (let i = lucky.length - 1; i >= 0; i--) if (lucky[i]!.dealerId === 'GP-112' && lucky[i]!.date.startsWith(CURRENT)) lucky.splice(i, 1)
+  lucky.push(
+    { id: 'seed-demo-1', dealerId: 'GP-112', date: '2026-12-06', points: 24, reason: 'Extra shift', by: 'Scheduling', source: 'sheet' },
+    { id: 'seed-demo-2', dealerId: 'GP-112', date: '2026-12-11', points: 12, reason: 'Took an emergency table', by: 'Pit boss', source: 'sheet' },
+    { id: 'seed-demo-3', dealerId: 'GP-112', date: '2026-12-15', points: 8, reason: 'Covered a break at short notice', by: 'Pit boss', source: 'sheet' },
+    { id: 'seed-demo-4', dealerId: 'GP-112', date: '2026-12-19', points: 8, reason: 'Covered a break at short notice', by: 'Pit boss', source: 'sheet' },
+  )
 
   const notices: Announcement[] = [
-    { id: 'n1', title: 'Holiday schedule is published', body: 'The schedule for 27 December to 8 January is in the usual place. Swap requests go to Scheduling by 26 December. Extra shifts over the holidays earn 24 lucky points each.', at: now - 3 * 3600e3, by: 'Laura Kalniņa', byId: 'OM-01', audience: 'all', pinned: true },
-    { id: 'n2', title: 'Roulette spin refresher', body: 'A short refresher on spins from the right side, run by the team leads on 28 December at 10:00 in the training room. Fifteen minutes, no booking needed.', at: now - 26 * 3600e3, by: 'Rahul Menon', byId: 'TM-02', audience: 'team-b', pinned: false },
-    { id: 'n3', title: 'Evaluations for December', body: 'December evaluations are being added to your sheet this week. Each one appears here as soon as your team manager saves it.', at: now - 50 * 3600e3, by: 'Martins Pauls', byId: 'OM-02', audience: 'all', pinned: false },
+    { id: 'n0', title: 'Studio 2 closes at 18:00 on 31 December', body: 'All tables in Studio 2 close at 18:00 on New Year’s Eve. If your shift is affected, check the updated schedule today and confirm with Scheduling.', at: now - 40 * 60e3, by: 'Laura Kalniņa', byId: 'OM-01', audience: 'all', people: [], priority: 'urgent', pinned: false, readBy: {} },
+    { id: 'n1', title: 'Holiday schedule is published', body: 'The schedule for 27 December to 8 January is in the usual place. Swap requests go to Scheduling by 26 December. Extra shifts over the holidays earn 24 lucky points each.', at: now - 3 * 3600e3, by: 'Laura Kalniņa', byId: 'OM-01', audience: 'all', people: [], priority: 'normal', pinned: true, readBy: {} },
+    { id: 'n2', title: 'Roulette spin refresher', body: 'A short refresher on spins from the right side, run by the team leads on 28 December at 10:00 in the training room. Fifteen minutes, no booking needed.', at: now - 26 * 3600e3, by: 'Rahul Menon', byId: 'TM-02', audience: 'team-b', people: [], priority: 'normal', pinned: false, readBy: {} },
+    { id: 'n3', title: 'Evaluations for December', body: 'December evaluations are being added to your sheet this week. Each one appears here as soon as your team manager saves it.', at: now - 50 * 3600e3, by: 'Martins Pauls', byId: 'OM-02', audience: 'all', people: [], priority: 'normal', pinned: false, readBy: {} },
   ]
   const audit: AuditEntry[] = [
     { id: 'a1', at: now - 3 * 3600e3, actor: 'Laura Kalniņa', actorId: 'OM-01', text: 'Posted "Holiday schedule is published" to everyone' },
     { id: 'a2', at: now - 30 * 3600e3, actor: 'Martins Pauls', actorId: 'OM-02', text: 'Updated Lukas Becker (GP-136): team to Team D' },
     { id: 'a3', at: now - 52 * 3600e3, actor: 'Laura Kalniņa', actorId: 'OM-01', text: 'Added Lukas Becker (GP-136) as dealer' },
   ]
+  // Some dealers have already read the notices.
+  for (const n of notices) for (const p of people) if (p.role === 'dealer' && p.id !== 'GP-112' && rand() < (n.priority === 'urgent' ? 0.45 : 0.7)) n.readBy[p.id] = n.at + Math.floor(rand() * 3600e3)
   const sheets: Data['sync']['sheets'] = {}
   for (const p of people) if (p.role === 'dealer') sheets[p.id] = { at: now - Math.floor(rand() * 50_000), modified: now - 3600e3, problems: [] }
   sheets['GP-119'] = { at: now - 40_000, modified: now - 7200e3, problems: ['Results tab, December: "n/a" under Wheel Acc% is not a number.'] }
+
+  const agents = makeAgents()
+  for (const a of Object.values(agents)) Object.assign(a, { lastRun: now - 20_000, checked: a.id === 'lsk' ? 216 : 36, changed: 0, issues: 0, state: 'ok', note: a.id === 'lsk' ? 'All agents checked, nothing wrong' : 'Everything up to date' })
+  agents.wheel = { ...agents.wheel, issues: 1, state: 'warn', note: '1 value(s) held back' }
+  agents.lsk = { ...agents.lsk, issues: 1, state: 'warn', note: '1 problem(s) reported to admins' }
+  const alerts: Alert[] = [
+    { id: 'al1', key: 'range:GP-119:2026-12:wheel', at: now - 40_000, first: now - 5 * 3600e3, count: 41, severity: 'warn', agent: 'wheel', dealerId: 'GP-119', text: 'Ieva Kalēja (GP-119), 2026-12: Wheel accuracy reads "n/a", which is not a number. The last good value is kept until the sheet is fixed.', resolved: false },
+    { id: 'al2', key: 'delay:sync', at: now - 26 * 3600e3, first: now - 26 * 3600e3 - 9 * 60e3, count: 9, severity: 'error', agent: 'lsk', dealerId: null, text: 'No update arrived from the Google Sheets for 9 minutes. It started again on its own.', resolved: true },
+  ]
 
   let data: Data = {
     people,
@@ -202,13 +232,31 @@ export function demoData(now: number): Data {
     results,
     evaluations,
     lucky,
+    overrides: {},
     settings: DEFAULT_SETTINGS,
     announcements: notices,
     audit,
     feed: [],
     sync: { lastAt: now - 20_000, sheets, problems: [] },
+    agents,
+    alerts,
+    history: {},
     sample: true,
     updatedAt: now,
+  }
+  // Daily snapshots for December, so the weekly view has something to show.
+  for (let d = 1; d <= 24; d++) {
+    const day = `2026-12-${String(d).padStart(2, '0')}`
+    const share = d / 24
+    const snap: Data['history'][string] = {}
+    for (const p of people) {
+      if (p.role !== 'dealer') continue
+      const [dec, nov] = [results[p.id]?.[0], results[p.id]?.[1]]
+      if (!dec || dec.month !== CURRENT) continue
+      const mix = (k: 'finalScore' | 'bjPod' | 'baPod' | 'wheel') => (dec[k] === null ? null : nov?.[k] == null ? dec[k] : Math.round((nov[k]! + (dec[k]! - nov[k]!) * share) * 1000) / 1000)
+      snap[p.id] = { finalScore: mix('finalScore'), bjPod: mix('bjPod'), baPod: mix('baPod'), wheel: mix('wheel'), mistakes: Math.round((dec.mistakes ?? 0) * share), hours: Math.round((dec.hours ?? 0) * share * 2) / 2, evaluation: dec.evaluation, lucky: lucky.filter((e) => e.dealerId === p.id && e.date >= '2026-12-01' && e.date <= day).reduce((s, e) => s + e.points, 0) }
+    }
+    data.history[day] = snap
   }
   for (let i = 0; i < 18; i++) data = demoTick(data, now - (18 - i) * 9 * 60_000, i, seeded(i + 7))
   return data
@@ -227,12 +275,12 @@ export function demoTick(data: Data, now: number, n: number, rand: () => number 
   let lucky = data.lucky
   const events = []
   const roll = rand()
-  if (roll < 0.1) {
+  if (roll < 0.1 && target.id !== 'GP-112') {
     const [reason, points] = LUCKY_REASONS[Math.floor(rand() * LUCKY_REASONS.length)]!
     const entry: LuckyEntry = { id: nextId(), dealerId: target.id, date: TODAY, points, reason, by: 'Pit boss', source: 'sheet' }
     lucky = [...lucky, entry]
     events.push(luckyEvent(entry, target.name, now, nextId()))
-  } else if (roll < 0.15) {
+  } else if (roll < 0.15 && target.id !== 'GP-112') {
     r.mistakes = (r.mistakes ?? 0) + 1
     r.totalMistakes = (r.totalMistakes ?? 0) + 1
   } else {
@@ -254,7 +302,8 @@ export function demoTick(data: Data, now: number, n: number, rand: () => number 
     lucky,
     results: { ...data.results, [target.id]: after },
     sync: { ...data.sync, lastAt: now, sheets: { ...data.sync.sheets, [target.id]: { at: now, modified: now, problems: data.sync.sheets[target.id]?.problems ?? [] } } },
+    agents: Object.fromEntries(Object.entries(data.agents).map(([k, a]) => [k, { ...a, lastRun: now, changed: k === 'lsk' ? 0 : events.length ? 1 : 0 }])) as Data['agents'],
     updatedAt: now,
   }
-  return addFeed(next, events)
+  return snapshot(addFeed(next, events), TODAY)
 }

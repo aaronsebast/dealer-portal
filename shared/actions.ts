@@ -1,18 +1,24 @@
-import { addFeed, luckyEvent } from './ingest.ts'
-import { METRICS, TARGET_KEYS } from './metrics.ts'
-import type { Announcement, Data, FeedEvent, Person, Role, Settings, Team } from './types.ts'
+import { addFeed, luckyEvent, watch } from './agents.ts'
+import { METRICS, RESULT_KEYS, TARGET_KEYS } from './metrics.ts'
+import type { Announcement, Data, FeedEvent, Person, ResultKey, Role, Settings, Team } from './types.ts'
 
 export type Action =
   | { type: 'lucky.add'; dealerId: string; points: number; reason: string; date: string }
   | { type: 'lucky.remove'; id: string }
   | { type: 'settings.update'; settings: Settings }
-  | { type: 'notice.create'; title: string; body: string; audience: string; pinned: boolean }
+  | { type: 'notice.create'; title: string; body: string; audience: string; people?: string[]; priority: 'urgent' | 'normal'; pinned: boolean }
   | { type: 'notice.delete'; id: string }
+  | { type: 'notice.read'; id: string }
+  | { type: 'stats.edit'; dealerId: string; month: string; values: Partial<Record<ResultKey, number | null>> }
+  | { type: 'stats.clear'; dealerId: string; month: string }
   | { type: 'person.create'; person: Omit<Person, 'active'> }
   | { type: 'person.update'; person: Person }
   | { type: 'person.reset'; id: string }
+  | { type: 'person.delete'; id: string }
   | { type: 'team.save'; team: Team }
   | { type: 'team.delete'; id: string }
+  | { type: 'alert.resolve'; id: string | 'all' }
+  | { type: 'lsk.run' }
 
 export class ActionError extends Error {}
 
@@ -25,9 +31,10 @@ export interface Context {
 
 export interface Outcome {
   data: Data
+  /** Empty means nothing worth logging, such as marking a notice as read. */
   audit: string
   /** Account work the server must do after the data change. */
-  account?: { create?: string; reset?: string; signOut?: string }
+  account?: { create?: string; reset?: string; signOut?: string; remove?: string }
 }
 
 const fail = (message: string): never => {
@@ -35,13 +42,20 @@ const fail = (message: string): never => {
 }
 
 const text = (value: unknown, label: string, min: number, max: number) => {
-  const t = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
+  const t = typeof value === 'string' ? value.trim().replace(/[ \t]+/g, ' ') : ''
   if (t.length < min) fail(min > 1 ? `${label} must be at least ${min} characters.` : `${label} is required.`)
   if (t.length > max) fail(`${label} must be ${max} characters or fewer.`)
   return t
 }
 
 export const ROLE_NAMES: Record<Role, string> = { dealer: 'Dealer', tm: 'Team manager', om: 'Operations manager' }
+
+/** Who a notice is for. Managers see every notice. */
+export function noticeFor(n: Announcement, p: Person): boolean {
+  if (p.role !== 'dealer' || n.byId === p.id || n.audience === 'all') return true
+  if (n.audience === 'people') return n.people.includes(p.id)
+  return n.audience === p.teamId
+}
 
 /** Accepts a whole Google Sheets link or just the ID. */
 export function sheetIdFrom(input: string | null | undefined): string | null {
@@ -52,6 +66,7 @@ export function sheetIdFrom(input: string | null | undefined): string | null {
 }
 
 const ID = /^[A-Z]{1,4}-?\d{1,5}$/
+const LIMITS: Partial<Record<ResultKey, [number, number]>> = { bjPod: [0, 20], baPod: [0, 120], wheel: [0, 1], finalScore: [0, 150], mistakes: [0, 500], totalMistakes: [0, 500], evaluation: [0, 100], hours: [0, 744] }
 
 function checkPerson(data: Data, p: Omit<Person, 'active'>, isNew: boolean) {
   const id = text(p.id, 'ID', 2, 12).toUpperCase()
@@ -66,12 +81,15 @@ function checkPerson(data: Data, p: Omit<Person, 'active'>, isNew: boolean) {
 }
 
 const activeManagers = (people: Person[]) => people.filter((p) => p.role === 'om' && p.active)
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 /** Every change made in the portal goes through here, for the server and the demo alike. */
 export function applyAction(data: Data, actor: Person, action: Action, ctx: Context): Outcome {
   const om = actor.role === 'om'
   const tm = actor.role === 'tm'
-  if (!om && !(tm && action.type.startsWith('notice.'))) fail('Only operations managers can do that.')
+  const anyone = action.type === 'notice.read'
+  const managers = action.type === 'notice.create' || action.type === 'notice.delete'
+  if (!om && !anyone && !(tm && managers)) fail('Only operations managers can do that.')
   const nameOf = (id: string) => data.people.find((p) => p.id === id)?.name ?? id
   const feed = (e: Omit<FeedEvent, 'id' | 'at'>) => ({ ...e, id: ctx.id(), at: ctx.now })
   const done = (next: Data, audit: string, events: FeedEvent[] = [], account?: Outcome['account']): Outcome => ({
@@ -116,9 +134,14 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       ])
     }
     case 'notice.create': {
-      const audience = action.audience === 'all' ? 'all' : action.audience
-      if (tm && audience !== actor.teamId) fail('Team managers can post to their own team only.')
-      if (audience !== 'all' && !data.teams.some((t) => t.id === audience)) fail('Choose who should see this notice.')
+      const audience = action.audience === 'all' || action.audience === 'people' ? action.audience : action.audience
+      const people = audience === 'people' ? [...new Set((action.people ?? []).filter((id) => data.people.some((p) => p.id === id && p.active)))] : []
+      if (audience === 'people' && !people.length) fail('Choose at least one person.')
+      if (audience !== 'all' && audience !== 'people' && !data.teams.some((t) => t.id === audience)) fail('Choose who should see this notice.')
+      if (tm) {
+        const mine = new Set(data.people.filter((p) => p.teamId === actor.teamId).map((p) => p.id))
+        if (audience === 'all' || (audience !== 'people' && audience !== actor.teamId) || people.some((id) => !mine.has(id))) fail('Team managers can send notices to their own team only.')
+      }
       const notice: Announcement = {
         id: ctx.id(),
         title: text(action.title, 'Title', 3, 90),
@@ -127,11 +150,14 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
         by: actor.name,
         byId: actor.id,
         audience,
+        people,
+        priority: action.priority === 'urgent' ? 'urgent' : 'normal',
         pinned: om && Boolean(action.pinned),
+        readBy: {},
       }
-      const team = data.teams.find((t) => t.id === audience)?.name
-      return done({ ...data, announcements: [notice, ...data.announcements].slice(0, 200) }, `Posted "${notice.title}" to ${team ?? 'everyone'}`, [
-        feed({ dealerId: null, name: actor.name, kind: 'notice', tone: 'neutral', text: `New notice: ${notice.title}` }),
+      const target = audience === 'all' ? 'everyone' : audience === 'people' ? `${people.length} selected people` : data.teams.find((t) => t.id === audience)!.name
+      return done({ ...data, announcements: [notice, ...data.announcements].slice(0, 300) }, `Sent ${notice.priority === 'urgent' ? 'an urgent' : 'a'} notice "${notice.title}" to ${target}`, [
+        feed({ dealerId: null, name: actor.name, kind: 'notice', tone: notice.priority === 'urgent' ? 'bad' : 'neutral', title: notice.title, noticeId: notice.id, text: `New notice: ${notice.title}` }),
       ])
     }
     case 'notice.delete': {
@@ -139,6 +165,44 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       if (!notice) fail('That notice is already gone.')
       if (tm && notice!.byId !== actor.id) fail('You can remove only your own notices.')
       return done({ ...data, announcements: data.announcements.filter((n) => n.id !== action.id) }, `Removed the notice "${notice!.title}"`)
+    }
+    case 'notice.read': {
+      const notice = data.announcements.find((n) => n.id === action.id)
+      if (!notice || !noticeFor(notice, actor)) fail('That notice is no longer there.')
+      if (notice!.readBy[actor.id]) return { data, audit: '' }
+      return { data: { ...data, announcements: data.announcements.map((n) => (n.id === notice!.id ? { ...n, readBy: { ...n.readBy, [actor.id]: ctx.now } } : n)), updatedAt: ctx.now }, audit: '' }
+    }
+    case 'stats.edit': {
+      const dealer = data.people.find((p) => p.id === action.dealerId && p.role === 'dealer')
+      if (!dealer) fail('Choose a dealer.')
+      if (!MONTH.test(action.month)) fail('Choose a month.')
+      const values: Partial<Record<ResultKey, number | null>> = {}
+      for (const [key, raw] of Object.entries(action.values ?? {}) as [ResultKey, unknown][]) {
+        if (!RESULT_KEYS.includes(key)) continue
+        if (raw === null || raw === '') {
+          values[key] = null
+          continue
+        }
+        const v = Number(raw)
+        const lim = LIMITS[key]!
+        if (!Number.isFinite(v) || v < lim[0] || v > lim[1]) fail(`${METRICS[key].label} must be between ${lim[0]} and ${lim[1]}.`)
+        if ((key === 'mistakes' || key === 'totalMistakes') && !Number.isInteger(v)) fail(`${METRICS[key].label} must be a whole number.`)
+        values[key] = v
+      }
+      if (!Object.keys(values).length) fail('Nothing changed.')
+      const mine = { ...(data.overrides[dealer!.id] ?? {}) }
+      mine[action.month] = { ...(mine[action.month] ?? {}), ...values }
+      const list = Object.keys(values).map((k) => METRICS[k as ResultKey].label.toLowerCase()).join(', ')
+      return done({ ...data, overrides: { ...data.overrides, [dealer!.id]: mine } }, `Edited ${list} for ${dealer!.name} (${dealer!.id}), ${action.month}`, [
+        feed({ dealerId: dealer!.id, name: dealer!.name, kind: 'stat', tone: 'neutral', text: `Stats for ${action.month} edited by ${actor.name}` }),
+      ])
+    }
+    case 'stats.clear': {
+      const dealer = data.people.find((p) => p.id === action.dealerId)
+      if (!dealer || !data.overrides[dealer.id]?.[action.month]) fail('There are no manual edits for that month.')
+      const mine = { ...data.overrides[dealer!.id] }
+      delete mine[action.month]
+      return done({ ...data, overrides: { ...data.overrides, [dealer!.id]: mine } }, `Removed manual edits for ${dealer!.name} (${dealer!.id}), ${action.month}. The sheet's numbers show again.`)
     }
     case 'person.create': {
       const p = { ...checkPerson(data, action.person, true), active: true }
@@ -161,7 +225,6 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       ].filter(Boolean)
       if (!changed.length) fail('Nothing changed.')
       let next = { ...data, people: data.people.map((x) => (x.id === p.id ? p : x)) }
-      // A new sheet starts clean, so old numbers never mix with someone else's.
       if (p.sheetId !== old!.sheetId) next = { ...next, sync: { ...next.sync, sheets: { ...next.sync.sheets, [p.id]: { at: null, modified: null, problems: [] } } } }
       return done(next, `Updated ${p.name} (${p.id}): ${changed.join(', ')}`, [], { signOut })
     }
@@ -169,6 +232,28 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const p = data.people.find((x) => x.id === action.id)
       if (!p) fail('That person no longer exists.')
       return done(data, `Reset the password for ${p!.name} (${p!.id})`, [], { reset: p!.id })
+    }
+    case 'person.delete': {
+      const p = data.people.find((x) => x.id === action.id)
+      if (!p) fail('That person is already gone.')
+      if (p!.id === actor.id) fail('You cannot delete your own account.')
+      if (p!.role === 'om' && activeManagers(data.people.filter((x) => x.id !== p!.id)).length === 0) fail('Keep at least one active operations manager.')
+      const strip = <T,>(rec: Record<string, T>) => Object.fromEntries(Object.entries(rec).filter(([k]) => k !== p!.id))
+      return done(
+        {
+          ...data,
+          people: data.people.filter((x) => x.id !== p!.id),
+          teams: data.teams.map((t) => (t.managerId === p!.id ? { ...t, managerId: null } : t)),
+          results: strip(data.results),
+          evaluations: strip(data.evaluations),
+          overrides: strip(data.overrides),
+          lucky: data.lucky.filter((e) => e.dealerId !== p!.id),
+          sync: { ...data.sync, sheets: strip(data.sync.sheets) },
+        },
+        `Deleted ${p!.name} (${p!.id}) and their data`,
+        [],
+        { remove: p!.id },
+      )
     }
     case 'team.save': {
       const name = text(action.team.name, 'Team name', 2, 40)
@@ -189,6 +274,20 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       return done(
         { ...data, teams: data.teams.filter((t) => t.id !== action.id), people: data.people.map((p) => (p.teamId === action.id ? { ...p, teamId: null } : p)) },
         `Deleted the team ${team!.name}`,
+      )
+    }
+    case 'alert.resolve': {
+      const open = data.alerts.filter((a) => !a.resolved && (action.id === 'all' || a.id === action.id))
+      if (!open.length) fail('That message is already closed.')
+      const ids = new Set(open.map((a) => a.id))
+      return done({ ...data, alerts: data.alerts.map((a) => (ids.has(a.id) ? { ...a, resolved: true } : a)) }, `Closed ${open.length} message(s) from the LSK supervisor`)
+    }
+    case 'lsk.run': {
+      const next = watch(data, ctx.now, ctx.id)
+      const open = next.alerts.filter((a) => !a.resolved).length
+      return done(
+        { ...next, agents: { ...next.agents, lsk: { ...next.agents.lsk, lastRun: ctx.now, state: open ? next.agents.lsk.state : 'ok', note: open ? `${open} open message(s)` : 'Checked on request, nothing wrong' } } },
+        'Asked the LSK supervisor to check everything now',
       )
     }
   }

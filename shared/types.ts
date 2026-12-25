@@ -22,7 +22,10 @@ export interface Team {
 
 export type ResultKey = 'finalScore' | 'bjPod' | 'baPod' | 'wheel' | 'evaluation' | 'hours' | 'mistakes' | 'totalMistakes'
 
-/** One row of the Results tab. Wheel accuracy is a fraction (0.853), as in the sheet. */
+/**
+ * One month of results. `mistakes` is every mistake recorded. `totalMistakes` is what is left
+ * after lucky points: every block of lucky points clears one mistake. The portal works that out.
+ */
 export type MonthResult = { month: MonthKey } & Record<ResultKey, number | null>
 
 export interface EvalItem {
@@ -38,6 +41,11 @@ export interface EvalSection {
   items: EvalItem[]
 }
 
+export interface EvalImage {
+  src: string
+  caption: string
+}
+
 /** One monthly evaluation tab, such as "December 2026". */
 export interface Evaluation {
   month: MonthKey
@@ -45,6 +53,8 @@ export interface Evaluation {
   sections: EvalSection[]
   comment: string
   details: { label: string; value: string }[]
+  /** Photos the team manager put in the tab. Often none. */
+  images: EvalImage[]
 }
 
 export interface LuckyEntry {
@@ -78,9 +88,13 @@ export interface Announcement {
   at: number
   by: string
   byId: string
-  /** 'all', or a team ID. */
+  /** 'all', a team ID, or 'people' for the listed IDs only. */
   audience: string
+  people: string[]
+  priority: 'urgent' | 'normal'
   pinned: boolean
+  /** Person ID to when they marked it as read. */
+  readBy: Record<string, number>
 }
 
 export interface AuditEntry {
@@ -97,9 +111,17 @@ export interface FeedEvent {
   /** The dealer it is about. Null means it is for everyone. */
   dealerId: string | null
   name: string
+  /** English fallback; the screen builds its own words from the fields below. */
   text: string
   tone: 'good' | 'bad' | 'neutral'
   kind: 'stat' | 'lucky' | 'notice' | 'rules'
+  metric?: ResultKey
+  from?: number | null
+  to?: number | null
+  points?: number
+  reason?: string
+  title?: string
+  noticeId?: string
 }
 
 export interface SheetStatus {
@@ -110,17 +132,57 @@ export interface SheetStatus {
   problems: string[]
 }
 
+export type AgentId = 'bjPod' | 'baPod' | 'wheel' | 'lucky' | 'finalScore' | 'evaluation' | 'lsk'
+
+export interface AgentStatus {
+  id: AgentId
+  lastRun: number | null
+  /** Values looked at in the last run. */
+  checked: number
+  /** Values that changed in the last run. */
+  changed: number
+  /** Problems found in the last run. */
+  issues: number
+  state: 'ok' | 'warn' | 'error' | 'idle'
+  note: string
+}
+
+/** A message from the LSK supervisor to operations managers. */
+export interface Alert {
+  id: string
+  /** Same key means the same problem; repeats update the alert instead of adding new ones. */
+  key: string
+  at: number
+  first: number
+  count: number
+  severity: 'info' | 'warn' | 'error'
+  agent: AgentId
+  text: string
+  dealerId: string | null
+  resolved: boolean
+}
+
+export type Overrides = Record<string, Record<MonthKey, Partial<Record<ResultKey, number | null>>>>
+
+/** One value per dealer per day, so managers can see weekly change. */
+export type DaySnapshot = Record<string, Partial<Record<ResultKey | 'lucky', number | null>>>
+
 export interface Data {
   people: Person[]
   teams: Team[]
+  /** What the sheets say. Admin edits live in `overrides` and are laid on top. */
   results: Record<string, MonthResult[]>
   evaluations: Record<string, Evaluation[]>
   lucky: LuckyEntry[]
+  overrides: Overrides
   settings: Settings
   announcements: Announcement[]
   audit: AuditEntry[]
   feed: FeedEvent[]
   sync: { lastAt: number | null; sheets: Record<string, SheetStatus>; problems: string[] }
+  agents: Record<AgentId, AgentStatus>
+  alerts: Alert[]
+  history: Record<string, DaySnapshot>
   sample: boolean
   updatedAt: number
 }
@@ -130,9 +192,22 @@ export interface Data {
 export interface Profile {
   person: Person
   teamName: string | null
+  /** With admin edits and lucky points already applied. */
   results: MonthResult[]
   evaluations: Evaluation[]
   lucky: LuckyEntry[]
+  /** Which values an admin changed by hand: month → keys. */
+  edited: Record<MonthKey, ResultKey[]>
+}
+
+/** What everyone may see about a top 10 dealer. */
+export interface PublicStats {
+  finalScore: number | null
+  bjPod: number | null
+  baPod: number | null
+  wheel: number | null
+  mistakes: number | null
+  totalMistakes: number | null
 }
 
 export interface BoardRow {
@@ -140,8 +215,8 @@ export interface BoardRow {
   name: string
   teamName: string | null
   rank: number
-  result: MonthResult
-  /** Final score per month, oldest first, matching the view's month list reversed. */
+  stats: PublicStats
+  /** Final score per month, oldest first. */
   trend: (number | null)[]
 }
 
@@ -150,9 +225,8 @@ export interface Board {
   /** The signed-in dealer's own row, even outside the top 10. */
   mine: BoardRow | null
   ranked: number
-  /** Averages for the month, used for context lines. */
-  topAverage: Partial<Record<ResultKey, number>>
-  companyAverage: Partial<Record<ResultKey, number>>
+  topAverage: Partial<PublicStats>
+  companyAverage: Partial<PublicStats>
 }
 
 export interface AccountInfo {
@@ -164,7 +238,7 @@ interface BaseView {
   me: Person
   teamName: string | null
   mustChange: boolean
-  /** Newest first. */
+  /** Newest first. Dealers see the last three months. */
   months: MonthKey[]
   settings: Settings
   teams: Team[]
@@ -189,6 +263,9 @@ export interface StaffView extends BaseView {
   accounts?: Record<string, AccountInfo>
   audit?: AuditEntry[]
   sync?: Data['sync']
+  agents?: Data['agents']
+  alerts?: Alert[]
+  history?: Data['history']
 }
 
 export type View = DealerView | StaffView

@@ -122,12 +122,30 @@ test('a sheet edit reaches the signed-in dealer live, and only their own', async
   assert.equal(view.profile.results[0]!.finalScore, 61.27)
   assert.equal(view.profile.lucky[0]!.points, 30)
   assert.equal(view.boards[view.months[0]!]!.rows[0]!.name, 'Eli Other')
+  assert.ok(!('hours' in view.boards[view.months[0]!]!.rows[0]!.stats))
   assert.equal('profiles' in view, false)
   await sync({ sheets: [dealerSheet(SHEET_A, 'GP-27', [1, 1, 40.5, 87.5, 3.5, 0.912, 32.4, 64.5])] })
   const live = (await stream.next()).data as DealerView
   assert.equal(live.profile.results[0]!.finalScore, 64.5)
   assert.equal(live.feed[0]!.text, 'Final score 61.27 to 64.50')
   await stream.close()
+})
+
+test('evaluation photos are stored and shown only to their dealer and managers', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+  const sheet = dealerSheet(SHEET_A, 'GP-27')
+  sheet.tabs['December 2026']!.images = [{ mime: 'image/png', data: png, cell: 'E17' }, { mime: 'image/svg+xml', data: png }]
+  await sync({ sheets: [sheet] })
+  const ann = await login('GP-27', 'dealer-pass-2027')
+  const stream = await open(ann.cookie)
+  const view = (await stream.next()).data as DealerView
+  await stream.close()
+  const images = view.profile.evaluations.find((e) => e.month.endsWith('-12'))!.images
+  assert.equal(images.length, 1, 'only safe picture types are kept')
+  assert.equal((await fetch(url + images[0]!.src, { headers: { cookie: ann.cookie } })).status, 200)
+  assert.equal((await fetch(url + images[0]!.src)).status, 404)
+  const bob = await login('GP-28', 'bob-temp')
+  assert.ok(bob.status !== 200 || (await fetch(url + images[0]!.src, { headers: { cookie: bob.cookie } })).status === 404)
 })
 
 test('dealers cannot use admin actions', async () => {

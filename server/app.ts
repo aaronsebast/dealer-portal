@@ -1,10 +1,10 @@
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { ActionError, applyAction, type Action } from '../shared/actions.ts'
 import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
-import { ingest, type SyncPayload } from '../shared/ingest.ts'
+import { ingest, makeAgents, watch, type SyncPayload } from '../shared/agents.ts'
 import { DEFAULT_SETTINGS } from '../shared/metrics.ts'
 import type { AccountInfo, Data, Person } from '../shared/types.ts'
 import { viewFor } from '../shared/views.ts'
@@ -44,10 +44,26 @@ export function emptyData(now: number): Data {
     audit: [],
     feed: [],
     sync: { lastAt: null, sheets: {}, problems: [] },
+    overrides: {},
+    agents: makeAgents(),
+    alerts: [],
+    history: {},
     sample: false,
     updatedAt: now,
   }
 }
+
+/** Fills in fields that older saved files do not have yet. */
+function migrate(data: Data): Data {
+  const d = { ...emptyData(Date.now()), ...data }
+  d.agents = { ...makeAgents(), ...(data.agents ?? {}) }
+  d.announcements = (data.announcements ?? []).map((a) => ({ ...a, people: a.people ?? [], priority: a.priority ?? 'normal', readBy: a.readBy ?? {} }))
+  d.evaluations = Object.fromEntries(Object.entries(data.evaluations ?? {}).map(([k, list]) => [k, list.map((e) => ({ ...e, images: e.images ?? [] }))]))
+  return d
+}
+
+const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+const IMAGE_NAME = /^[a-f0-9]{64}\.(png|jpg|gif|webp)$/
 
 function demoStore(now: number): Store {
   const data = demoData(now)
@@ -72,7 +88,8 @@ export function createApp(config: Config) {
   if (config.demo) {
     store = demoStore(now())
   } else if (existsSync(config.dataFile)) {
-    store = JSON.parse(readFileSync(config.dataFile, 'utf8')) as Store
+    const saved = JSON.parse(readFileSync(config.dataFile, 'utf8')) as Store
+    store = { ...saved, data: migrate(saved.data) }
   } else {
     if (!config.admin) throw new Error('No saved data yet. Set ADMIN_ID, ADMIN_NAME and ADMIN_PASSWORD to create the first operations manager.')
     const { id, name, password } = config.admin
@@ -98,6 +115,29 @@ export function createApp(config: Config) {
     if (!saveTimer) saveTimer = setTimeout(saveNow, 300)
   }
   if (!config.demo) saveNow()
+
+  // Evaluation photos are kept as files next to the data, named by their content.
+  const imageDir = join(dirname(config.dataFile), 'images')
+  const keepImages = (payload: SyncPayload) => {
+    for (const sheet of payload.sheets ?? []) {
+      for (const tab of Object.values(sheet.tabs ?? {})) {
+        if (!Array.isArray(tab?.images)) continue
+        tab.images = tab.images.slice(0, 12).flatMap((img) => {
+          const ext = IMAGE_TYPES[String(img.mime)]
+          if (!ext || typeof img.data !== 'string') return []
+          const bytes = Buffer.from(img.data, 'base64')
+          if (!bytes.length || bytes.length > 4_000_000) return []
+          const name = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
+          if (!config.demo) {
+            mkdirSync(imageDir, { recursive: true })
+            const file = join(imageDir, name)
+            if (!existsSync(file)) writeFileSync(file, bytes, { mode: 0o600 })
+          }
+          return [{ src: `/api/image/${name}`, caption: String(img.caption || img.cell || '').slice(0, 140) }]
+        })
+      }
+    }
+  }
 
   const accountInfo = (id: string): AccountInfo => ({ mustChange: store.accounts[id]?.mustChange ?? true, lastLogin: store.accounts[id]?.lastLogin ?? null })
   const allAccounts = () => Object.fromEntries(Object.keys(store.accounts).map((id) => [id, accountInfo(id)]))
@@ -220,6 +260,18 @@ export function createApp(config: Config) {
 
   app.get('/api/session', (req, res) => void (who(req) ? res.json({ ok: true }) : res.status(401).json({ error: 'Sign in first.' })))
 
+  // Photos are only shown to the dealer they belong to and to managers.
+  app.get('/api/image/:name', (req, res) => {
+    const me = who(req)
+    const name = req.params.name
+    if (!me || !IMAGE_NAME.test(name)) return void res.status(404).end()
+    const src = `/api/image/${name}`
+    const allowed = me.role !== 'dealer' || (store.data.evaluations[me.id] ?? []).some((e) => e.images.some((i) => i.src === src))
+    const file = join(imageDir, name)
+    if (!allowed || !existsSync(file)) return void res.status(404).end()
+    res.set('Cache-Control', 'private, max-age=86400').sendFile(file)
+  })
+
   app.get('/api/stream', (req, res) => {
     const me = who(req)
     if (!me) return void res.status(401).json({ error: 'Sign in first.' })
@@ -238,12 +290,15 @@ export function createApp(config: Config) {
     try {
       const outcome = applyAction(store.data, me, (req.body as { action: Action }).action, ctx())
       const c = ctx()
-      store.data = {
-        ...outcome.data,
-        audit: [{ id: c.id(), at: c.now, actor: me.name, actorId: me.id, text: outcome.audit }, ...outcome.data.audit].slice(0, 2000),
-      }
+      store.data = outcome.audit
+        ? { ...outcome.data, audit: [{ id: c.id(), at: c.now, actor: me.name, actorId: me.id, text: outcome.audit }, ...outcome.data.audit].slice(0, 2000) }
+        : outcome.data
       let password: string | undefined
-      const { create, reset, signOut } = outcome.account ?? {}
+      const { create, reset, signOut, remove } = outcome.account ?? {}
+      if (remove) {
+        delete store.accounts[remove]
+        drop(remove)
+      }
       if (create || reset) {
         password = tempPassword()
         const id = (create ?? reset)!
@@ -280,8 +335,9 @@ export function createApp(config: Config) {
     for (const s of payload.sheets ?? []) {
       if (typeof s?.sheetId !== 'string' || ((typeof s.tabs !== 'object' || !s.tabs) && typeof s.error !== 'string')) return void res.status(400).json({ error: 'A sheet in the payload is malformed.' })
     }
+    keepImages(payload)
     const c = ctx()
-    store.data = ingest(store.data, payload, c.now, c.id)
+    store.data = ingest(store.data, payload, c.now, c.id, today())
     changed()
     const problems = Object.entries(store.data.sync.sheets).filter(([, s]) => s.problems.length).length + store.data.sync.problems.length
     res.json({ ok: true, read: payload.sheets?.length ?? 0, problems })
@@ -300,6 +356,17 @@ export function createApp(config: Config) {
   })
 
   const timers = [setInterval(() => streams.forEach((_, res) => res.write(': keep-alive\n\n')), 25_000)]
+  if (!config.demo) {
+    // The LSK supervisor also checks every minute, so a sync that stops is noticed even when nothing arrives.
+    timers.push(
+      setInterval(() => {
+        const before = JSON.stringify(store.data.alerts)
+        const c = ctx()
+        store.data = watch(store.data, c.now, c.id)
+        if (JSON.stringify(store.data.alerts) !== before) changed()
+      }, 60_000),
+    )
+  }
   if (config.demo) {
     let n = 0
     timers.push(

@@ -10,6 +10,10 @@
  *
  * Every minute it asks the portal which sheets to read, opens only the ones that changed,
  * and sends them. Edits to the Lucky points tab are sent straight away.
+ *
+ * Photos in evaluation tabs are sent too. Put them in a cell (Insert > Image > Image in cell)
+ * or use =IMAGE("link"). Photos floating over the cells usually cannot be read by scripts;
+ * the portal lists them so they can be moved into cells.
  */
 
 const MONTH_TAB = /^[A-Za-z]+ \d{4}$/
@@ -79,19 +83,71 @@ function readDealer_(item) {
   book.getSheets().forEach((sheet) => {
     const name = sheet.getName().trim()
     const isMonth = MONTH_TAB.test(name) && Number(name.slice(-4)) >= thisYear - 1
-    if (name.toLowerCase() === 'results' || isMonth) tabs[name] = readTab_(sheet, book.getSpreadsheetTimeZone())
+    if (name.toLowerCase() === 'results' || isMonth) tabs[name] = readTab_(sheet, book.getSpreadsheetTimeZone(), isMonth)
   })
   return { sheetId: item.sheetId, modified, tabs }
 }
 
-function readTab_(sheet, timeZone) {
+function readTab_(sheet, timeZone, withImages) {
   if (!sheet) return undefined
   const range = sheet.getDataRange()
   const tz = timeZone || SpreadsheetApp.getActive().getSpreadsheetTimeZone()
   // Dates travel as plain text, so a date never shifts a day on its way to the portal.
   const values = range.getValues().map((row) => row.map((v) => (v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : v)))
+  const found = withImages ? readImages_(sheet, values, range.getFormulas()) : null
   const display = range.getDisplayValues().map((row, r) => row.map((d, c) => (values[r][c] && /^\d{4}-\d{2}-\d{2}$/.test(values[r][c]) ? values[r][c] : d)))
-  return { values, display }
+  const tab = { values, display }
+  if (found && (found.images.length || found.skipped)) {
+    tab.images = found.images
+    tab.imagesSkipped = found.skipped
+  }
+  return tab
+}
+
+/** Photos the team manager added to an evaluation: in cells, through =IMAGE(), or floating. */
+function readImages_(sheet, values, formulas) {
+  const images = []
+  let skipped = 0
+  const token = ScriptApp.getOAuthToken()
+  const grab = (url) => {
+    if (!url) return null
+    try {
+      const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true })
+      if (res.getResponseCode() !== 200) return null
+      const blob = res.getBlob()
+      const mime = blob.getContentType()
+      const bytes = blob.getBytes()
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(mime) || bytes.length > 4000000) return null
+      return { mime: mime, data: Utilities.base64Encode(bytes) }
+    } catch (e) {
+      return null
+    }
+  }
+  const cellName = (r, c) => sheet.getRange(r + 1, c + 1).getA1Notation()
+  values.forEach((row, r) =>
+    row.forEach((v, c) => {
+      if (!v || typeof v !== 'object' || typeof v.getContentUrl !== 'function') return
+      const got = grab(v.getContentUrl() || v.getUrl())
+      if (got) images.push(Object.assign(got, { cell: cellName(r, c), caption: (v.getAltTextTitle && v.getAltTextTitle()) || '' }))
+      else skipped++
+      row[c] = ''
+    }),
+  )
+  formulas.forEach((row, r) =>
+    row.forEach((f, c) => {
+      const m = /^=IMAGE\(\s*"([^"]+)"/i.exec(f || '')
+      if (!m) return
+      const got = grab(m[1])
+      if (got) images.push(Object.assign(got, { cell: cellName(r, c), caption: '' }))
+      else skipped++
+    }),
+  )
+  sheet.getImages().forEach((img) => {
+    const got = grab(img.getUrl && img.getUrl())
+    if (got) images.push(Object.assign(got, { cell: img.getAnchorCell().getA1Notation(), caption: img.getAltTextTitle() || '' }))
+    else skipped++
+  })
+  return { images: images.slice(0, 12), skipped: skipped }
 }
 
 function call_(method, path, body) {

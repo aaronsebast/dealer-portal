@@ -1,10 +1,14 @@
 import { emptyResult, monthIndex, toMonthKey } from './metrics.ts'
-import type { EvalSection, Evaluation, LuckyEntry, MonthKey, MonthResult, ResultKey } from './types.ts'
+import type { EvalImage, EvalSection, Evaluation, LuckyEntry, MonthKey, MonthResult, ResultKey } from './types.ts'
 
 /** One tab as Apps Script sends it: raw values, and the text exactly as the sheet shows it. */
 export interface RawTab {
   values: unknown[][]
   display: string[][]
+  /** Photos found in the tab. The server stores the picture and leaves only `src` here. */
+  images?: { src?: string; data?: string; mime?: string; cell?: string; caption?: string }[]
+  /** Photos floating over the cells, which Google does not let scripts read. */
+  imagesSkipped?: number
 }
 
 export interface RawSheet {
@@ -83,6 +87,7 @@ export function parseDealerSheet(sheet: RawSheet, now: Date): ParsedSheet {
     tabYears.set(index, [...(tabYears.get(index) ?? []), year])
     const evaluation = parseEvaluation(tab, toMonthKey(year, index))
     if (evaluation) evaluations.push(evaluation)
+    if (tab.imagesSkipped) problems.push(`${name.trim()}: ${tab.imagesSkipped} photo(s) float over the cells and cannot be read. Insert them with Insert > Image > Image in cell.`)
   }
 
   const results: MonthResult[] = []
@@ -187,8 +192,9 @@ export function parseEvaluation(tab: RawTab, month: MonthKey): Evaluation | null
     if (!sections.length && words.length >= 2) details.push({ label: label.replace(/:$/, ''), value: words.slice(1).map((x) => x.t).join(', ') })
   })
 
-  if (!sections.length && score === null && !comment.length) return null
-  return { month, score, sections, comment: comment.join('\n\n').trim(), details }
+  const images: EvalImage[] = (tab.images ?? []).filter((i) => typeof i.src === 'string' && i.src).map((i) => ({ src: i.src!, caption: (i.caption || '').slice(0, 140) }))
+  if (!sections.length && score === null && !comment.length && !images.length) return null
+  return { month, score, sections, comment: comment.join('\n\n').trim(), details, images }
 }
 
 /** The "Lucky points" tab: Date, GP ID, Points, Reason, Added by. */
