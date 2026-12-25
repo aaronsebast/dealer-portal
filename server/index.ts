@@ -28,9 +28,9 @@ if (!demo) {
 }
 
 const dist = resolve(import.meta.dirname, '../dist')
-let portal: ReturnType<typeof createApp>
+let portal: Awaited<ReturnType<typeof createApp>>
 try {
-  portal = createApp({
+  portal = await createApp({
     demo,
     sessionSecret: env.SESSION_SECRET || randomBytes(32).toString('hex'),
     syncToken: env.SYNC_TOKEN ?? '',
@@ -41,7 +41,8 @@ try {
     brand: { name: env.BRAND_NAME || 'Dealer Portal', tagline: env.BRAND_TAGLINE || 'Studio performance', logoFile: env.BRAND_LOGO && existsSync(env.BRAND_LOGO) ? resolve(env.BRAND_LOGO) : undefined },
     admin: env.ADMIN_ID && env.ADMIN_PASSWORD ? { id: env.ADMIN_ID, name: env.ADMIN_NAME || 'Operations manager', password: env.ADMIN_PASSWORD } : undefined,
     google,
-    readEvery: Math.max(5, Number(env.READ_EVERY) || 10),
+    readEvery: Math.max(3, Number(env.READ_EVERY) || 5),
+    editing: env.PORTAL_EDITING === 'on',
     staticDir: existsSync(dist) ? dist : undefined,
   })
 } catch (e) {
@@ -52,10 +53,22 @@ else if (!demo) console.log(`${env.GOOGLE_KEY ? `There is no key file at ${env.G
 
 const port = Number(env.PORT ?? 3000)
 const server = portal.app.listen(port, () => console.log(`Dealer portal on port ${port}${demo ? ', demo mode' : ''}`))
+// A request that dawdles is dropped, so slow connections cannot use the server up. Live pages are answers, not requests, and stay open.
+server.headersTimeout = 15_000
+server.requestTimeout = 60_000
+server.maxHeadersCount = 60
+server.maxConnections = 2000
 const shutdown = () => {
   portal.close()
   server.close()
 }
+// Something unexpected: save, stop, and let the host start the portal again. Agents then pick up where they were.
+process.on('uncaughtException', (e) => {
+  console.error(e)
+  portal.close()
+  process.exit(1)
+})
+process.on('unhandledRejection', (e) => console.error(e))
 process.on('SIGTERM', shutdown)
 process.on('SIGINT', () => {
   shutdown()

@@ -41,7 +41,7 @@ export function fakeGoogle() {
     if (!s) return json({ error: { message: 'File not found' } }, 404)
     if (drive?.[2]) return new Response(new Uint8Array(s.photos ? workbook() : workbook(false)))
     if (drive) return json({ id, name: s.name, modifiedTime: new Date(s.modified).toISOString() })
-    return json({ sheets: Object.entries(s.tabs).map(([title, t]) => ({ properties: { title }, data: [{ rowData: t.values.map((r, y) => ({ values: r.map((v, x) => cell(v, t.display[y]![x]!)) })) }] })) })
+    return json({ sheets: Object.entries(s.tabs).map(([title, t]) => ({ properties: { title, ...(t.hidden ? { hidden: true } : {}) }, data: [{ rowData: t.values.map((r, y) => ({ values: r.map((v, x) => cell(v, t.display[y]![x]!)) })) }] })) })
   }) as typeof globalThis.fetch
   return { sheets, calls, state, fetch, reads: () => calls.filter((c) => c.url.host === 'sheets.googleapis.com').length }
 }

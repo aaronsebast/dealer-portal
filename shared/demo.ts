@@ -1,5 +1,6 @@
 import { addFeed, diffResults, luckyEvent, makeAgents, snapshot } from './agents.ts'
 import { DEFAULT_SETTINGS, emptyResult } from './metrics.ts'
+import { EVALUATION_FORM, type RawSheet, type RawTab } from './sheet.ts'
 import type { Alert, Announcement, AuditEntry, Data, EvalImage, EvalSection, Evaluation, LuckyEntry, MonthResult, Person, Team } from './types.ts'
 
 /*
@@ -16,7 +17,7 @@ export const DEMO_LOGINS = [
 
 const MONTHS = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']
 const CURRENT = '2026-12'
-const TODAY = '2026-12-24'
+const TODAY = '2026-12-25'
 
 const TEAMS: Team[] = [
   { id: 'team-a', name: 'Team A', managerId: 'TM-01' },
@@ -32,14 +33,7 @@ const DEALERS = [
   'Sanjay Pillai', 'Kate Murphy', 'Edgars Freimanis', 'Olga Ivanova', 'Raivis Sproģis', 'Megija Lūse', 'Tomass Brencis', 'Zane Upīte', 'Lukas Becker',
 ]
 
-const SECTIONS: [string, number, string[]][] = [
-  ['First impression', 20, ['Hair & hairstyle', 'Make up, face & groom', 'Uniform, nails & accessories', 'Facial expression']],
-  ['Your behaviour', 20, ['Energy & enthusiasm', 'Focus & involvement', 'Movement & posture', 'Reactions']],
-  ['Speech & commentary', 20, ['Game commentary basics', 'Game leading', 'Speech, language, communication', 'Avoid sensitive topics']],
-  ['General procedures', 20, ['Timing of procedure', 'Dealing / spinning technique', 'Card placement / spin instructions', 'Other procedures']],
-  ['Internal policy & discipline', 15, ['Correct behaviour on the studio floor', 'RO approvals']],
-  ['Are you an outstanding dealer', 5, ['Self presentation', 'Energy / enthusiasm', 'Great communication skills', 'Technical skills']],
-]
+const SECTIONS = EVALUATION_FORM
 
 const NOTES: Record<string, [string, string]> = {
   'Game leading': ['Few statistics in the commentary', 'Use the hot and cold numbers on screen more often, and link them to the bets and payouts on offer, without suggesting past results affect the next one.'],
@@ -102,7 +96,7 @@ function photo(kind: 'card' | 'spin'): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
-function evaluation(month: string, skill: number, rand: () => number, tm: string): Evaluation {
+function evaluation(month: string, skill: number, rand: () => number): Evaluation {
   const failed: string[] = []
   const sections: EvalSection[] = SECTIONS.map(([name, weight, items]) => ({
     name,
@@ -111,7 +105,7 @@ function evaluation(month: string, skill: number, rand: () => number, tm: string
       const outstanding = weight === 5
       const ok = outstanding ? rand() < skill * 0.6 : rand() < 0.62 + skill * 0.36
       if (!ok && !outstanding && NOTES[item]) failed.push(item)
-      return { name: item, ok, note: !ok && NOTES[item] ? NOTES[item]![0] : '' }
+      return { name: item, ok, note: !ok && NOTES[item] ? NOTES[item]![0] : '', ...(!ok && NOTES[item] && item === 'Card placement / spin instructions' ? { remark: 'WARNING', flag: true } : {}) }
     }),
   }))
   const score = sections.reduce((s, sec) => s + (sec.weight ?? 0) * (sec.items.filter((i) => i.ok).length / sec.items.length), 0)
@@ -119,6 +113,8 @@ function evaluation(month: string, skill: number, rand: () => number, tm: string
   const advice = failed.slice(0, 2).map((f) => NOTES[f]![1])
   const comment = [pick(OPENERS), ...advice, pick(CLOSERS)].join('\n\n')
   const day = 3 + Math.floor(rand() * 20)
+  const table = pick(['Roulette 2', 'Blackjack 4', 'Baccarat 1'])
+  const time = `${String(8 + Math.floor(rand() * 14)).padStart(2, '0')}:${String(Math.floor(rand() * 60)).padStart(2, '0')}`
   const images: EvalImage[] = []
   if (failed.includes('Card placement / spin instructions')) images.push({ src: photo('card'), caption: 'Card placed outside the marked area' })
   if (failed.includes('Dealing / spinning technique')) images.push({ src: photo('spin'), caption: 'Spin from the right side, under the required revolutions' })
@@ -128,10 +124,12 @@ function evaluation(month: string, skill: number, rand: () => number, tm: string
     sections,
     comment,
     images,
+    date: `${month}-${String(day).padStart(2, '0')}`,
+    time,
+    table,
     details: [
-      { label: 'Date', value: `${String(day).padStart(2, '0')}.${month.slice(5)}.${month.slice(0, 4)}` },
-      { label: 'Game', value: pick(['Roulette', 'Blackjack', 'Baccarat']) },
-      { label: 'Evaluated by', value: tm },
+      { label: 'Date & Time', value: `${day}/${Number(month.slice(5))}/${month.slice(0, 4)}; ${time}` },
+      { label: 'Table', value: table },
     ],
   }
 }
@@ -157,7 +155,6 @@ export function demoData(now: number): Data {
     const id = `GP-${101 + i}`
     const teamId = TEAMS[i % 4]!.id
     people.push(person(id, name, 'dealer', teamId))
-    const tm = people.find((p) => p.role === 'tm' && p.teamId === teamId)!.name
     const skill = id === 'GP-112' ? 0.58 : 0.15 + rand() * 0.8
     const noWheel = rand() < 0.08
     const joined = i % 9 === 8 ? 3 : 0
@@ -167,9 +164,14 @@ export function demoData(now: number): Data {
     MONTHS.forEach((month, m) => {
       if (m < joined) return
       const s = clamp01(skill + growth * m + (rand() - 0.5) * 0.12)
-      const ev = evaluation(month, s, rand, tm)
+      const ev = evaluation(month, s, rand)
       const partial = month === CURRENT ? 0.76 : 1
       const mistakes = id === 'GP-112' && month === CURRENT ? 5 : Math.max(0, Math.round((1 - s) * 4.4 * rand() - 0.3))
+      if (id === 'GP-112' && month === CURRENT) {
+        // Shows a warning in the demo: a tick, a note and a red remark, as team managers write them.
+        const item = ev.sections[3]!.items[2]!
+        Object.assign(item, { ok: true, note: 'Card placed outside the marked area', remark: 'WARNING', flag: true })
+      }
       const r: MonthResult = {
         ...emptyResult(month),
         bjPod: r2(3.32 + (1 - s) * 0.78 + (rand() - 0.5) * 0.22),
@@ -180,6 +182,7 @@ export function demoData(now: number): Data {
         mistakes,
         totalMistakes: null,
       }
+      if (id === 'GP-112' && month === CURRENT) r.baPod = 34.62
       r.finalScore = demoScore(r)
       results[id]!.unshift(r)
       evaluations[id]!.unshift(ev)
@@ -212,17 +215,17 @@ export function demoData(now: number): Data {
     { id: 'a3', at: now - 52 * 3600e3, actor: 'Laura Kalniņa', actorId: 'OM-01', text: 'Added Lukas Becker (GP-136) as dealer' },
   ]
   // Some dealers have already read the notices.
-  for (const n of notices) for (const p of people) if (p.role === 'dealer' && p.id !== 'GP-112' && rand() < (n.priority === 'urgent' ? 0.45 : 0.7)) n.readBy[p.id] = n.at + Math.floor(rand() * 3600e3)
+  for (const n of notices) for (const p of people) if (p.role === 'dealer' && (p.id !== 'GP-112' || n.priority === 'urgent') && rand() < (n.priority === 'urgent' ? (p.id === 'GP-112' ? 2 : 0.45) : 0.7)) n.readBy[p.id] = n.at + Math.floor(rand() * 3600e3)
   const sheets: Data['sync']['sheets'] = {}
-  for (const p of people) if (p.role === 'dealer') sheets[p.id] = { at: now - Math.floor(rand() * 50_000), modified: now - 3600e3, problems: [] }
-  sheets['GP-119'] = { at: now - 40_000, modified: now - 7200e3, problems: ['Results tab, December: "n/a" under Wheel Acc% is not a number.'] }
+  for (const p of people) if (p.role === 'dealer') sheets[p.id] = { at: now - Math.floor(rand() * 40_000), modified: now - 3600e3, problems: [], tabs: 8, cells: 430 + Math.floor(rand() * 40) }
+  sheets['GP-119'] = { at: now - 20_000, modified: now - 7200e3, tabs: 8, cells: 441, problems: ['Results tab, December: "n/a" under Wheel Acc% is not a number.'] }
 
   const agents = makeAgents()
-  for (const a of Object.values(agents)) Object.assign(a, { lastRun: now - 20_000, checked: a.id === 'lsk' ? 216 : 36, changed: 0, issues: 0, state: 'ok', note: a.id === 'lsk' ? 'All agents checked, nothing wrong' : 'Everything up to date' })
+  for (const a of Object.values(agents)) Object.assign(a, { lastRun: now - 20_000, checked: a.id === 'lsk' ? 1728 : a.id === 'evaluation' ? 828 : 216, changed: 0, issues: 0, state: 'ok', note: a.id === 'lsk' ? 'All agents checked, nothing wrong' : 'Everything up to date' })
   agents.wheel = { ...agents.wheel, issues: 1, state: 'warn', note: '1 value(s) held back' }
   agents.lsk = { ...agents.lsk, issues: 1, state: 'warn', note: '1 problem(s) reported to admins' }
   const alerts: Alert[] = [
-    { id: 'al1', key: 'range:GP-119:2026-12:wheel', at: now - 40_000, first: now - 5 * 3600e3, count: 41, severity: 'warn', agent: 'wheel', dealerId: 'GP-119', text: 'Ieva Kalēja (GP-119), 2026-12: Wheel accuracy reads "n/a", which is not a number. The last good value is kept until the sheet is fixed.', resolved: false },
+    { id: 'al1', key: 'range:GP-119:2026-12:wheel', at: now - 40_000, first: now - 5 * 3600e3, count: 41, severity: 'warn', agent: 'wheel', dealerId: 'GP-119', text: 'Roberts Lapiņš (GP-119), 2026-12: Wheel accuracy reads "n/a", which is not a number. The last good value is kept until the sheet is fixed.', resolved: false },
     { id: 'al2', key: 'delay:sync', at: now - 26 * 3600e3, first: now - 26 * 3600e3 - 9 * 60e3, count: 9, severity: 'error', agent: 'lsk', dealerId: null, text: 'No update arrived from the Google Sheets for 9 minutes. It started again on its own.', resolved: true },
   ]
 
@@ -245,6 +248,7 @@ export function demoData(now: number): Data {
     history: {},
     brand: { logo: null },
     sample: true,
+    readOnly: true,
     updatedAt: now,
   }
   // Daily snapshots for December, so the weekly view has something to show.
@@ -262,7 +266,8 @@ export function demoData(now: number): Data {
     data.history[day] = snap
   }
   for (let i = 0; i < 18; i++) data = demoTick(data, now - (18 - i) * 9 * 60_000, i, seeded(i + 7))
-  return { ...data, sync: { ...data.sync, lastAt: now - 4000 } }
+  const fresh = Object.fromEntries(Object.entries(data.sync.sheets).map(([k, s], i) => [k, { ...s, at: now - 3000 - i * 1100 }]))
+  return { ...data, sync: { ...data.sync, sheets: fresh, lastAt: now - 4000 } }
 }
 
 let counter = 0
@@ -300,13 +305,58 @@ export function demoTick(data: Data, now: number, n: number, rand: () => number 
   r.finalScore = demoScore(r)
   const after = [r, ...before.slice(1)]
   events.push(...diffResults(target, before, after, now, nextId))
+  // The sheets that have waited longest are read again, like the real reader does.
+  const old = Object.entries(data.sync.sheets).sort((a, b) => (a[1].at ?? 0) - (b[1].at ?? 0)).slice(0, 5)
   const next: Data = {
     ...data,
     lucky,
     results: { ...data.results, [target.id]: after },
-    sync: { ...data.sync, lastAt: now, sheets: { ...data.sync.sheets, [target.id]: { at: now, modified: now, problems: data.sync.sheets[target.id]?.problems ?? [] } } },
+    sync: { ...data.sync, lastAt: now, sheets: { ...data.sync.sheets, ...Object.fromEntries(old.map(([k, s]) => [k, { ...s, at: now }])), [target.id]: { ...data.sync.sheets[target.id], at: now, modified: now, problems: data.sync.sheets[target.id]?.problems ?? [] } } },
     agents: Object.fromEntries(Object.entries(data.agents).map(([k, a]) => [k, { ...a, lastRun: now, changed: k === 'lsk' ? 0 : events.length ? 1 : 0 }])) as Data['agents'],
     updatedAt: now,
   }
   return snapshot(addFeed(next, events), TODAY)
+}
+
+/** The demo dealer's Google Sheet, laid out like the studio's: a Results tab, the form template and one tab per month. */
+export function demoSheet(data: Data, id: string): RawSheet {
+  const who = data.people.find((p) => p.id === id)
+  const name = (m: string) => new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(`${m}-15T12:00:00Z`))
+  const make = (rows: unknown[][]): RawTab => {
+    const width = Math.max(...rows.map((r) => r.length))
+    const values = rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''))
+    return { values, display: values.map((r) => r.map((v) => (typeof v === 'boolean' ? String(v).toUpperCase() : String(v)))) }
+  }
+  const n = (v: number | null, digits: number, unit = '') => (v === null ? '' : `${v.toFixed(digits)}${unit}`)
+  const results = make([
+    [who?.name ?? '', id, '', '', 'POD targets:', '< 3.70', '> 50%', '< 33.5', ''],
+    ['MONTH:', 'Mistakes', 'Total Mistakes', 'Table hours', 'Evaluation', 'BJ POD', 'Wheel Acc%', 'BA POD', 'Final Score:'],
+    ...(data.results[id] ?? []).map((r) => {
+      const points = data.lucky.filter((e) => e.dealerId === id && e.date.startsWith(r.month)).reduce((s, e) => s + e.points, 0)
+      return [name(r.month), r.mistakes ?? '', r.mistakes === null ? '' : Math.max(0, r.mistakes - Math.floor(points / data.settings.luckyPerMistake)), n(r.hours, 1), n(r.evaluation, 1, '%'), n(r.bjPod, 2), n(r.wheel === null ? null : r.wheel * 100, 1, '%'), n(r.baPod, 2), n(r.finalScore, 2)]
+    }),
+  ])
+  const form = (e: Evaluation | null): RawTab => {
+    const rows: unknown[][] = [['', '', 'Date & Time', '', 'Table'], ['', '', e?.details[0]?.value ?? '', '', e?.table ?? '']]
+    const merges: RawTab['merges'] = [[0, 0, 2, 2], [0, 2, 1, 2], [1, 2, 1, 2]]
+    const red: string[] = []
+    for (const s of e?.sections ?? SECTIONS.map(([title, weight, items]) => ({ name: title, weight, items: items.map((i) => ({ name: i, ok: false, note: '', remark: '', flag: false })) }))) {
+      const last = s.weight === 5
+      merges.push([rows.length, last ? 0 : 2, 1, last ? 4 : 2])
+      rows.push(last ? [s.name, '', '', '', '5%'] : [s.name, '', `${s.weight}%`, '', 'Remarks'])
+      for (const i of s.items) {
+        if (last) merges.push([rows.length, 0, 1, 4])
+        else merges.push([rows.length, 2, 1, 2])
+        if (i.flag) red.push(`${rows.length},4`)
+        rows.push(last ? [i.name, '', '', '', !!i.ok] : [i.name, !!i.ok, i.note, '', i.remark ?? ''])
+      }
+    }
+    merges.push([rows.length, 0, 1, 3], [rows.length, 3, 1, 2], [rows.length + 1, 0, 1, 5], [rows.length + 2, 0, 1, 5])
+    rows.push(['EVALUATION PER SHIFT', '', '', e ? `${e.score}%` : '0%', ''], ['Commentary from Team Manager:'], [e?.comment ?? ''])
+    return { ...make(rows), merges, red }
+  }
+  return {
+    sheetId: who?.sheetId ?? id,
+    tabs: { Results: results, 'V9 template': form(null), ...Object.fromEntries((data.evaluations[id] ?? []).map((e) => [`${name(e.month)} ${e.month.slice(0, 4)}`, form(e)])) },
+  }
 }

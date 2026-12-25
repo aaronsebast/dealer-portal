@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { SyncPayload } from '../shared/agents.ts'
 import { monthIndex, toMonthKey } from '../shared/metrics.ts'
 import { parseDealerSheet, type RawSheet } from '../shared/sheet.ts'
@@ -11,7 +12,7 @@ export interface ReaderOptions {
   every: number
   data: () => Data
   /** Hands over sheets that were just read. */
-  deliver: (payload: SyncPayload) => void
+  deliver: (payload: SyncPayload, changed: boolean) => void
   /** Called after a look that found nothing new, so screens can show that the reader is alive. */
   alive: (at: number) => void
   /** Called when Google could not be asked. */
@@ -19,8 +20,6 @@ export interface ReaderOptions {
 }
 
 const SHARE = 'The portal cannot open this sheet. Share it with the reader account as Viewer.'
-/** Formulas can change a sheet without Google marking it as changed, so each one is also read again this often. */
-const REREAD = 10 * 60_000
 const RETRY = 60_000
 const PHOTO_GAP = 2 * 60_000
 
@@ -30,12 +29,17 @@ const monthOf = (tab: string) => {
 }
 
 /**
- * The background reader. Every few seconds it asks Google which sheets changed (one request
- * for all of them), reads only those, and hands them to the agents. It never writes.
+ * The background reader. Every few seconds it asks Google which sheets changed (one request for
+ * all of them) and reads those first. What is left of Google's allowance goes to reading the other
+ * sheets again from top to bottom, oldest first, round and round, because a formula can change a
+ * number without Google marking the sheet as changed. It never stops and it never writes.
  */
 export function makeReader({ google, every, data, deliver, alive, failed }: ReaderOptions) {
   const readAt = new Map<string, number>()
   const failedAt = new Map<string, number>()
+  /** A fingerprint of what each sheet said, to tell a real change from a repeat. */
+  const prints = new Map<string, string>()
+  const readModified = new Map<string, number | undefined>()
   const photosAt = new Map<string, number>()
   const photoQueue = new Set<string>()
   /** What each sheet said last, until its photos have been looked at. */
@@ -45,7 +49,7 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let running: Promise<void> | null = null
-  const status: ReaderStatus = { mode: 'google', email: google.email, every, lastLook: null, reading: 0, seen: 0, error: null }
+  const status: ReaderStatus = { mode: 'google', email: google.email, every, lastLook: null, reading: 0, seen: 0, error: null, oldest: null }
 
   const linked = () => data().people.filter((p) => p.role === 'dealer' && p.active && p.sheetId)
   const luckyId = () => data().settings.luckySheetId ?? null
@@ -65,11 +69,18 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
     try {
       const sheet = await google.sheet(id, modified)
       readAt.set(id, Date.now())
+      let changed = true
       if (sheet.error) failedAt.set(id, Date.now())
       else {
         failedAt.delete(id)
+        const print = createHash('sha256').update(JSON.stringify(sheet.tabs)).digest('base64')
+        changed = prints.get(id) !== print
+        prints.set(id, print)
         keepPhotos(sheet)
-        if (Object.keys(sheet.tabs).some(isMonthTab)) {
+        // A new photo changes the sheet without changing any cell.
+        const touched = changed || readModified.get(id) !== modified
+        readModified.set(id, modified)
+        if (touched && Object.keys(sheet.tabs).some(isMonthTab)) {
           photoQueue.add(id)
           raw.set(id, sheet)
         }
@@ -77,7 +88,7 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
       const lucky = id === luckyId() ? Object.entries(sheet.tabs).find(([n]) => /^lucky points$/i.test(n))?.[1] : undefined
       const luckyError = id === luckyId() && !lucky ? (sheet.error ?? 'The lucky points sheet has no tab called "Lucky points".') : undefined
       const owner = data().people.some((p) => p.sheetId === id)
-      deliver({ ...(owner ? { sheets: [sheet] } : {}), ...(lucky ? { lucky, luckyModified: modified } : {}), ...(luckyError ? { luckyError } : {}) })
+      deliver({ ...(owner ? { sheets: [sheet] } : {}), ...(lucky ? { lucky, luckyModified: modified } : {}), ...(luckyError ? { luckyError } : {}) }, changed)
       if (luckyError) failedAt.set(id, Date.now())
     } catch (e) {
       failedAt.set(id, Date.now())
@@ -116,7 +127,7 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
           tab.images = found.photos.filter((p) => p.tab === name).map(({ mime, data: d, cell, caption }) => ({ mime, data: d, cell, caption }))
           tab.imagesSkipped = found.skipped[name]
         }
-        deliver({ sheets: [sheet] })
+        deliver({ sheets: [sheet] }, true)
       } catch {
         // Photos are an extra. Numbers are already in, and the next change tries again.
         photoQueue.add(id)
@@ -139,6 +150,7 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
     status.seen = files.size
 
     const due: { id: string; modified: number }[] = []
+    const rest: { id: string; modified: number; at: number }[] = []
     const errors: RawSheet[] = []
     const consider = async (id: string, stored: number | null, broken: boolean) => {
       let file = files.get(id) ?? null
@@ -152,9 +164,8 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
         return
       }
       if (now - (failedAt.get(id) ?? 0) < RETRY) return
-      const old = readAt.get(id)
-      if (file.modified !== stored || (old !== undefined && now - old > REREAD)) due.push({ id, modified: file.modified })
-      else if (old === undefined) readAt.set(id, now)
+      if (file.modified !== stored || readAt.get(id) === 0) due.push({ id, modified: file.modified })
+      else rest.push({ id, modified: file.modified, at: readAt.get(id) ?? 0 })
     }
     for (const p of linked()) {
       const s = data().sync.sheets[p.id]
@@ -162,19 +173,24 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
     }
     const lucky = luckyId()
     if (lucky && !linked().some((p) => p.sheetId === lucky)) await consider(lucky, data().sync.luckyModified ?? null, false)
-    if (errors.length) deliver({ sheets: errors })
+    if (errors.length) deliver({ sheets: errors }, true)
 
     // Newest changes first, a few at a time. Each one shows on screen as soon as it is read.
     due.sort((a, b) => b.modified - a.modified)
-    status.reading = due.length
+    // The rest of the allowance: sheets that have waited longest are read again in full.
+    const spare = Math.max(1, Math.floor((google.perMinute * every) / 60) - due.length - 1)
+    due.push(...rest.sort((a, b) => a.at - b.at).slice(0, spare))
+    status.reading = due.length - Math.min(rest.length, spare)
     const next = async () => {
       for (let d = due.shift(); d && !stopped; d = due.shift()) {
         await readOne(d.id, d.modified)
-        status.reading = due.length
+        status.reading = Math.min(status.reading, due.length)
       }
     }
     await Promise.all([next(), next(), next(), next()])
     status.reading = 0
+    const ages = linked().map((p) => readAt.get(p.sheetId!) ?? 0)
+    status.oldest = ages.length ? Math.min(...ages) || null : null
     alive(Date.now())
     void photos()
   }
@@ -214,8 +230,10 @@ export function makeReader({ google, every, data, deliver, alive, failed }: Read
         failedAt.delete(p.sheetId!)
         photosAt.delete(p.sheetId!)
         readAt.set(p.sheetId!, 0)
+        prints.delete(p.sheetId!)
+        readModified.delete(p.sheetId!)
       }
-      return once()
+      return running ? running.then(once) : once()
     },
     /** Opens one sheet and says what the portal would take from it. Saves nothing. */
     async check(id: string): Promise<FoundSheet> {

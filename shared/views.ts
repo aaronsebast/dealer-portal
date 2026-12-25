@@ -9,7 +9,7 @@ export const DEALER_MONTHS = 3
 export function monthsOf(data: Data): MonthKey[] {
   const set = new Set<MonthKey>()
   for (const list of Object.values(data.results)) for (const r of list) set.add(r.month)
-  for (const rec of Object.values(data.overrides)) for (const m of Object.keys(rec)) set.add(m)
+  if (!data.readOnly) for (const rec of Object.values(data.overrides)) for (const m of Object.keys(rec)) set.add(m)
   return [...set].sort().reverse()
 }
 
@@ -29,7 +29,7 @@ const editEvaluation = (e: Evaluation, edit: EvalEdit | undefined): Evaluation =
     : e
 
 /** Evaluations with an operations manager's changes laid over the sheet. */
-export const evaluationsOf = (data: Data, id: string): Evaluation[] => (data.evaluations[id] ?? []).map((e) => editEvaluation(e, data.evalEdits[id]?.[e.month]))
+export const evaluationsOf = (data: Data, id: string): Evaluation[] => (data.evaluations[id] ?? []).map((e) => editEvaluation(e, data.readOnly ? undefined : data.evalEdits[id]?.[e.month]))
 
 /** The same list as the dealer sees it: nothing that was hidden. */
 export const evaluationsForDealer = (data: Data, id: string): Evaluation[] =>
@@ -43,8 +43,9 @@ export const hiddenFor = (data: Data, id: string): PageKey[] => [...new Set([...
 
 /** A dealer's numbers as everyone sees them: sheet values, then admin edits, then lucky points. */
 export function profileOf(data: Data, person: Person, months?: MonthKey[]): Profile {
-  const edits = data.overrides[person.id]
-  const lucky = data.lucky.filter((e) => e.dealerId === person.id && (!months || months.some((m) => e.date.startsWith(m))))
+  // Read only means exactly what the sheet says, so anything typed into the portal earlier is left out.
+  const edits = data.readOnly ? undefined : data.overrides[person.id]
+  const lucky = data.lucky.filter((e) => e.dealerId === person.id && (!data.readOnly || e.source === 'sheet') && (!months || months.some((m) => e.date.startsWith(m))))
   let results = withLucky(withOverrides(data.results[person.id] ?? [], edits), lucky, data.settings.luckyPerMistake, edits)
   let evaluations = evaluationsOf(data, person.id)
   if (months) {
@@ -133,6 +134,7 @@ function base(data: Data, me: Person, months: MonthKey[]) {
     updatedAt: data.updatedAt,
     sample: data.sample,
     brandLogo: data.brand?.logo ?? null,
+    readOnly: !!data.readOnly,
   }
 }
 

@@ -10,8 +10,9 @@ import { dealerSheet, SHEET_A, SHEET_B, tab } from './fixtures.ts'
 
 const SYNC = 'sync-token-for-tests'
 const dataFile = join(mkdtempSync(join(tmpdir(), 'portal-')), 'data.json')
-const portal = createApp({
+const portal = await createApp({
   demo: false,
+  editing: true,
   sessionSecret: 'session-secret-for-tests',
   syncToken: SYNC,
   dataFile,

@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import { t } from '../i18n.ts'
 import { Icon } from './icons.tsx'
-import { prepareLogo } from './logo.ts'
+import { prepareLogo, useLogo } from './logo.ts'
 
 /** The portal's own mark, shown until a company logo is added. */
 export function AppIcon({ size = 34 }: { size?: number }) {
@@ -14,20 +14,12 @@ export function AppIcon({ size = 34 }: { size?: number }) {
   )
 }
 
-/** The company logo on a plate of its own background colour, so no edge ever shows around it. */
-export function LogoPlate({ src, name, height = 48 }: { src: string; name: string; height?: number }) {
-  return (
-    <span className="logo-plate">
-      <img src={src} alt={name} style={{ height }} />
-    </span>
-  )
-}
-
 export function Wordmark({ name, sub, logo }: { name: string; sub?: string; logo?: string | null }) {
+  const pic = useLogo(logo)
   if (logo)
     return (
       <span className="wordmark has-logo">
-        <img src={logo} alt={name} />
+        {pic ? <img src={pic.src} alt={name} className={pic.plate ? 'on-plate' : ''} /> : <span className="logo-space" />}
         {sub && <small>{sub}</small>}
       </span>
     )
@@ -42,14 +34,14 @@ export function Wordmark({ name, sub, logo }: { name: string; sub?: string; logo
   )
 }
 
-/** Picks a logo file, tidies it and hands it over. */
-export function LogoButton({ has, onPick, busy }: { has: boolean; onPick: (dataUrl: string) => void; busy?: boolean }) {
+/** Picks a logo file, tidies it and hands it over. Shown only until there is a logo. */
+export function LogoButton({ onPick, busy }: { onPick: (dataUrl: string) => void; busy?: boolean }) {
   const [error, setError] = useState<string | null>(null)
   return (
     <>
       <label className={`btn secondary${busy ? ' busy' : ''}`}>
         <Icon name="image" size={16} />
-        <span>{has ? t('Replace logo') : t('Upload logo')}</span>
+        <span>{t('Upload logo')}</span>
         <input
           type="file"
           accept="image/png,image/jpeg,image/webp"
@@ -79,13 +71,14 @@ export function LogoButton({ has, onPick, busy }: { has: boolean; onPick: (dataU
   )
 }
 
-/** First screen. With a company logo it takes the logo's own background, and light passes over the logo once. */
+/** First screen: the logo on black, and light passes over it once. */
 export function Loading({ name, note, logo }: { name: string; note?: string; logo?: string | null }) {
+  const pic = useLogo(logo)
   return (
     <div className={`loading${logo ? ' logo-mode' : ''}`} role="status" aria-live="polite">
       {logo ? (
         <motion.div className="loading-logo" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.7 }}>
-          <img src={logo} alt={name} />
+          {pic && <motion.img src={pic.src} alt={name} className={pic.plate ? 'on-plate' : ''} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.45 }} />}
           <motion.span className="loading-sheen" initial={{ x: '-120%' }} animate={{ x: '120%' }} transition={{ delay: 0.45, duration: 1.1, ease: 'easeInOut' }} aria-hidden="true" />
         </motion.div>
       ) : (
@@ -97,7 +90,7 @@ export function Loading({ name, note, logo }: { name: string; note?: string; log
       <span className="loading-bar" aria-hidden="true">
         <i />
       </span>
-      <p className="loading-note">{note ?? t('Getting your numbers ready')}</p>
+      <p className="loading-note">{note ?? t('Loading performance data')}</p>
     </div>
   )
 }

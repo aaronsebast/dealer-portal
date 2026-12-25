@@ -12,7 +12,7 @@ writeFileSync(
   '.env',
   `SESSION_SECRET=${randomBytes(32).toString('hex')}
 GOOGLE_KEY=./google-key.json
-READ_EVERY=10
+READ_EVERY=5
 ADMIN_ID=OM-01
 ADMIN_NAME=Operations manager
 ADMIN_PASSWORD=${password}

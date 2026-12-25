@@ -89,10 +89,12 @@ test('a temporary password unlocks nothing until it is changed', () => {
 })
 
 const actor = (data: Data, id: string) => data.people.find((p) => p.id === id)!
+/** The demo as it will be once editing in the portal is switched on. */
+const editable = (): Data => ({ ...demoData(NOW), readOnly: false })
 const act = (data: Data, id: string, action: Action) => applyAction(data, actor(data, id), action, ctx)
 
 test('dealers cannot change anything, only mark notices as read', () => {
-  const data = demoData(NOW)
+  const data = editable()
   const me = actor(data, 'GP-112')
   const attempts: Action[] = [
     { type: 'lucky.add', dealerId: 'GP-112', points: 24, reason: 'Myself', date: '2026-12-24' },
@@ -109,7 +111,7 @@ test('dealers cannot change anything, only mark notices as read', () => {
 })
 
 test('an urgent notice to selected people reaches only them, and read receipts reach the admin', () => {
-  let data = demoData(NOW)
+  let data = editable()
   data = act(data, 'OM-01', { type: 'notice.create', title: 'Table 4 camera', body: 'Please check table 4 before your shift', audience: 'people', people: ['GP-112', 'GP-101'], priority: 'urgent', pinned: false }).data
   const sent = data.announcements[0]!
   assert.equal(sent.priority, 'urgent')
@@ -124,7 +126,7 @@ test('an urgent notice to selected people reaches only them, and read receipts r
 })
 
 test('an admin can edit any stat; the edit shows everywhere and can be undone', () => {
-  let data = demoData(NOW)
+  let data = editable()
   data = act(data, 'OM-01', { type: 'stats.edit', dealerId: 'GP-112', month: '2026-12', values: { finalScore: 149.5, bjPod: 3.1 } }).data
   const view = viewFor(data, 'GP-112', open) as DealerView
   assert.equal(view.profile.results[0]!.finalScore, 149.5)
@@ -136,7 +138,7 @@ test('an admin can edit any stat; the edit shows everywhere and can be undone', 
 })
 
 test('admin guard rails: valid input, and someone always keeps admin access', () => {
-  const data = demoData(NOW)
+  const data = editable()
   const me = actor(data, 'OM-01')
   assert.throws(() => act(data, 'OM-01', { type: 'lucky.add', dealerId: 'GP-112', points: 6, reason: 'x', date: '2027-01-01' }), /future/)
   assert.throws(() => act(data, 'OM-01', { type: 'person.update', person: { ...me, active: false } }), /own admin/)
@@ -148,7 +150,7 @@ test('admin guard rails: valid input, and someone always keeps admin access', ()
 })
 
 function withSheet(): Data {
-  const base = demoData(NOW)
+  const base = editable()
   const p: Person = { id: 'GP-200', name: 'New Dealer', role: 'dealer', teamId: 'team-a', sheetId: SHEET_A, active: true }
   return { ...base, people: [...base.people, p] }
 }
@@ -179,10 +181,10 @@ test('a value outside the normal range is held back and reported to admins', () 
 
 test('LSK reads the sheet a second way and flags any difference', () => {
   const sheet = dealerSheet(SHEET_A, 'GP-200')
-  assert.deepEqual(crossRead(sheet), { mistakes: 1, hours: 40.5, evaluation: 87.5, bjPod: 3.61, wheel: 0.912, baPod: 32.4, finalScore: 61.27 })
+  assert.deepEqual(crossRead(sheet)![0]!.values, { mistakes: 1, hours: 40.5, evaluation: 87.5, bjPod: 3.61, wheel: 0.912, baPod: 32.4, finalScore: 61.27 })
   sheet.tabs.Results!.display[2]![12] = '59.00'
   const data = ingest(withSheet(), { sheets: [sheet] }, NOW, ctx.id)
-  assert.ok(data.alerts.some((a) => a.key === 'check:GP-200:finalScore' && a.severity === 'error'))
+  assert.ok(data.alerts.some((a) => a.key === 'check:GP-200:2026-12:finalScore' && a.severity === 'error'))
   assert.equal(data.agents.lsk.state, 'error')
 })
 

@@ -3,7 +3,7 @@ import { METRICS, RESULT_KEYS, TARGET_KEYS } from './metrics.ts'
 import type { Announcement, Data, EvalEdit, FeedEvent, PageKey, Person, ResultKey, Role, Settings, Team } from './types.ts'
 
 export type Action =
-  | { type: 'lucky.add'; dealerId: string; points: number; reason: string; date: string }
+  | { type: 'lucky.add'; dealerId: string; points: number; reason?: string; date: string }
   | { type: 'lucky.remove'; id: string }
   | { type: 'settings.update'; settings: Settings }
   | { type: 'notice.create'; title: string; body: string; audience: string; people?: string[]; priority: 'urgent' | 'normal'; pinned: boolean }
@@ -90,6 +90,10 @@ const activeManagers = (people: Person[]) => people.filter((p) => p.role === 'om
 const LOGO_DATA = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
+export const READ_ONLY = 'The portal is read only. Change it in the Google Sheet and it shows here by itself.'
+/** Anything that adds or changes numbers, evaluations, lucky points or notices. Switched off while the portal is read only. */
+const LOCKED = new Set<Action['type']>(['lucky.add', 'lucky.remove', 'stats.edit', 'stats.clear', 'evaluation.edit', 'evaluation.clear', 'notice.create', 'notice.delete'])
+
 /** Every change made in the portal goes through here, for the server and the demo alike. */
 export function applyAction(data: Data, actor: Person, action: Action, ctx: Context): Outcome {
   const om = actor.role === 'om'
@@ -105,6 +109,8 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
     account,
   })
 
+  if (data.readOnly && LOCKED.has(action.type)) fail(READ_ONLY)
+
   switch (action.type) {
     case 'lucky.add': {
       const dealer = data.people.find((p) => p.id === action.dealerId && p.role === 'dealer')
@@ -112,14 +118,14 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const points = Number(action.points)
       if (!Number.isInteger(points) || points === 0 || Math.abs(points) > 240) fail('Points must be a whole number from -240 to 240, and not 0.')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(action.date) || action.date > ctx.today) fail('Choose a date that is not in the future.')
-      const entry = { id: ctx.id(), dealerId: dealer!.id, date: action.date, points, reason: text(action.reason, 'Reason', 2, 80), by: actor.name, source: 'portal' as const }
-      return done({ ...data, lucky: [...data.lucky, entry] }, `Gave ${points} lucky points to ${dealer!.name} (${entry.reason})`, [luckyEvent(entry, dealer!.name, ctx.now, ctx.id())])
+      const entry = { id: ctx.id(), dealerId: dealer!.id, date: action.date, points, reason: action.reason ? text(action.reason, 'Reason', 2, 80) : 'Lucky points', by: actor.name, source: 'portal' as const }
+      return done({ ...data, lucky: [...data.lucky, entry] }, `Gave ${points} lucky points to ${dealer!.name}`, [luckyEvent(entry, dealer!.name, ctx.now, ctx.id())])
     }
     case 'lucky.remove': {
       const entry = data.lucky.find((e) => e.id === action.id)
       if (!entry) fail('That entry is already gone.')
       if (entry!.source === 'sheet') fail('This entry comes from the Google Sheet. Remove it there.')
-      return done({ ...data, lucky: data.lucky.filter((e) => e.id !== action.id) }, `Removed ${entry!.points} lucky points from ${nameOf(entry!.dealerId)} (${entry!.reason})`)
+      return done({ ...data, lucky: data.lucky.filter((e) => e.id !== action.id) }, `Removed ${entry!.points} lucky points from ${nameOf(entry!.dealerId)}`)
     }
     case 'settings.update': {
       const s = action.settings
@@ -134,6 +140,8 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const per = Number(s.luckyPerMistake)
       if (!Number.isInteger(per) || per < 1 || per > 1000) fail('Lucky points per mistake must be a whole number from 1 to 1000.')
       if (per !== data.settings.luckyPerMistake) changes.push(`lucky points per mistake ${data.settings.luckyPerMistake} to ${per}`)
+      // The rules come from the sheets while the portal is read only. Where to read stays adjustable.
+      if (data.readOnly && changes.length) fail(READ_ONLY)
       const forDealers = changes.length > 0
       const column = s.mistakesColumn === 'totalMistakes' ? 'totalMistakes' : 'mistakes'
       const newColumn = column !== (data.settings.mistakesColumn ?? 'mistakes')
@@ -354,8 +362,10 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
     }
     case 'brand.logo': {
       const logo = action.logo
-      if (logo !== null && !(typeof logo === 'string' && (LOGO_DATA.test(logo) ? logo.length <= 2_000_000 : /^\/brand-logo\?v=[a-f0-9]{8,64}$/.test(logo)))) fail('Use a PNG, JPG or WebP picture under 1.5 MB.')
-      return done({ ...data, brand: { logo } }, logo ? 'Changed the company logo' : 'Removed the company logo')
+      // The first logo is the final one: nobody can swap it or take it down from inside the portal.
+      if (data.brand.logo || logo === null) fail('The company logo is set and locked.')
+      if ( !(typeof logo === 'string' && (LOGO_DATA.test(logo) ? logo.length <= 2_000_000 : /^\/brand-logo\?v=[a-f0-9]{8,64}$/.test(logo)))) fail('Use a PNG, JPG or WebP picture under 1.5 MB.')
+      return done({ ...data, brand: { logo } }, 'Added the company logo, which is now locked')
     }
     case 'lsk.run': {
       const next = watch(data, ctx.now, ctx.id)
@@ -365,5 +375,7 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
         'Asked the LSK supervisor to check everything now',
       )
     }
+    default:
+      return fail('The portal does not know that action.')
   }
 }

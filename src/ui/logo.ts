@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+
 /** Turns the picture someone picks into a clean logo: empty margins cut off, background one even colour. */
 export async function prepareLogo(file: File): Promise<string> {
   // Read as a data address: the portal's security rules allow no other kind of picture.
@@ -67,22 +69,50 @@ function load(src: string): Promise<HTMLImageElement> {
   })
 }
 
-/** Takes the logo's own background colour and gives it to everything drawn around the logo, so no edge shows. */
-export async function matchLogo(src: string | null) {
-  const root = document.documentElement.style
-  if (!src) return
-  try {
+const cleaned = new Map<string, Promise<{ src: string; dark: boolean }>>()
+
+/**
+ * A logo drawn on black would show as a black box on the purple sidebar. This takes the dark
+ * background away and keeps the soft edges, so the logo sits on any colour as if made for it.
+ */
+export function cleanLogo(src: string): Promise<{ src: string; dark: boolean }> {
+  const known = cleaned.get(src)
+  if (known) return known
+  const work = (async () => {
     const img = await load(src)
     const c = document.createElement('canvas')
-    c.width = c.height = 1
-    const g = c.getContext('2d')!
-    g.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1)
-    const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data
-    if (a! < 200) return
-    const light = (r! * 299 + gr! * 587 + b! * 114) / 1000 > 140
-    root.setProperty('--logo-bg', `rgb(${r} ${gr} ${b})`)
-    root.setProperty('--logo-ink', light ? '#3d2c5a' : '#cfc9d8')
-  } catch {
-    // The default black plate stays.
-  }
+    c.width = img.naturalWidth
+    c.height = img.naturalHeight
+    const g = c.getContext('2d', { willReadFrequently: true })!
+    g.drawImage(img, 0, 0)
+    const data = g.getImageData(0, 0, c.width, c.height)
+    const px = data.data
+    const bg = [px[0]!, px[1]!, px[2]!] as const
+    if (px[3]! < 200) return { src, dark: true }
+    if ((bg[0] * 299 + bg[1] * 587 + bg[2] * 114) / 1000 > 70) return { src, dark: false }
+    for (let i = 0; i < px.length; i += 4) {
+      const far = Math.max(px[i]! - bg[0], px[i + 1]! - bg[1], px[i + 2]! - bg[2])
+      const a = Math.min(1, Math.max(0, (far - 10) / 80))
+      if (a > 0 && a < 1) for (let k = 0; k < 3; k++) px[i + k] = Math.min(255, Math.max(0, (px[i + k]! - bg[k]! * (1 - a)) / a))
+      px[i + 3] = Math.round(a * 255)
+    }
+    g.putImageData(data, 0, 0)
+    return { src: c.toDataURL('image/png'), dark: true }
+  })().catch(() => ({ src, dark: true }))
+  cleaned.set(src, work)
+  return work
+}
+
+/** The logo ready to draw, or null while it is being prepared. `plate` means it needs its own light background. */
+export function useLogo(src: string | null | undefined): { src: string; plate: boolean } | null {
+  const [out, setOut] = useState<{ src: string; plate: boolean } | null>(null)
+  useEffect(() => {
+    let gone = false
+    setOut(null)
+    if (src) void cleanLogo(src).then((r) => !gone && setOut({ src: r.src, plate: !r.dark }))
+    return () => {
+      gone = true
+    }
+  }, [src])
+  return out
 }

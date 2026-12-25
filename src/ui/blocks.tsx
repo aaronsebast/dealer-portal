@@ -4,7 +4,7 @@ import { noticeFor } from '../../shared/actions.ts'
 import { METRICS, onTarget, show, TARGET_KEYS } from '../../shared/metrics.ts'
 import type { Announcement, Board, BoardRow, EvalImage, Evaluation, FeedEvent, MonthKey, MonthResult, Person, Profile, PublicStats, ResultKey, Settings, TargetKey } from '../../shared/types.ts'
 import { ago, dateText, month as monthText, plural, sheetWord, STAT, STAT_SHORT, t } from '../i18n.ts'
-import { LineChart, Ring, type Series } from './charts.tsx'
+import { LineChart, type Series } from './charts.tsx'
 import { Icon, type IconName } from './icons.tsx'
 import { Avatar, Card, Drawer, Empty, Num, Pill, Segmented } from './kit.tsx'
 
@@ -215,28 +215,6 @@ export function LuckyMath({ points, per, mistakes, total }: { points: number; pe
   )
 }
 
-export function LuckyLedger({ entries, limit }: { entries: Profile['lucky']; limit?: number }) {
-  if (!entries.length) return <p className="muted">{t('No lucky points this month yet.')}</p>
-  return (
-    <ul className="ledger">
-      {(limit ? entries.slice(0, limit) : entries).map((e) => (
-        <li key={e.id}>
-          <span className={`ledger-pts ${e.points < 0 ? 'bad' : ''}`}>
-            {e.points > 0 ? '+' : ''}
-            {e.points}
-          </span>
-          <div>
-            <b>{t(e.reason)}</b>
-            <small>
-              {dateText(e.date)}, {t('added by {name}', { name: e.by })}
-            </small>
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 /* ── Evaluation, with the photos a team manager adds ────── */
 
 function Lightbox({ images, start, onClose }: { images: EvalImage[]; start: number; onClose: () => void }) {
@@ -309,73 +287,124 @@ export function Photos({ images }: { images: EvalImage[] }) {
   )
 }
 
-export function EvaluationView({ evaluation, compact }: { evaluation: Evaluation | undefined; compact?: boolean }) {
-  if (!evaluation) return <Empty icon="clipboard" title={t('No evaluation for this month yet')}>{t('It appears here as soon as your team manager fills in the monthly tab.')}</Empty>
+/** Date, time and table of the evaluated shift. Anything else written above the form is listed after them. */
+function ShiftFacts({ e }: { e: Evaluation }) {
+  const rest = e.details.filter((d) => !/^(date|time|table)\b/i.test(d.label) || (/^date/i.test(d.label) && !e.date) || (/^table/i.test(d.label) && !e.table))
+  const facts: [string, string][] = [
+    ...(e.date ? [[t('Date'), dateText(e.date)] as [string, string]] : []),
+    ...(e.time ? [[t('Time'), e.time] as [string, string]] : []),
+    ...(e.table ? [[t('Table'), e.table] as [string, string]] : []),
+    ...rest.map((d) => [sheetWord(d.label), d.value] as [string, string]),
+  ]
+  if (!facts.length) return null
+  return (
+    <dl className="shift">
+      {facts.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+const flagged = (e: Evaluation) => e.sections.flatMap((s) => s.items.filter((i) => i.flag))
+
+/** The evaluation the way it stands in the sheet: every criterion with its tick, note and remark. */
+export function EvaluationView({ evaluation: e, compact }: { evaluation: Evaluation | undefined; compact?: boolean }) {
+  if (!e) return <Empty icon="clipboard" title={t('No evaluation for this month yet')}>{t('It appears here as soon as your team manager fills in the monthly tab.')}</Empty>
+  const warnings = flagged(e)
+  const notes = e.sections.some((s) => s.items.some((i) => i.note || i.remark))
   return (
     <div className={`evaluation${compact ? ' compact' : ''}`}>
       <div className="eval-top">
-        <Ring value={evaluation.score ?? 0} max={100} size={compact ? 92 : 116}>
-          <b>{evaluation.score ?? '–'}</b>
-          <small>%</small>
-        </Ring>
-        <div>
-          <p className="eval-title">{t('Evaluation per shift')}</p>
-          {evaluation.hidden && <Pill tone="warn" icon="eyeOff">{t('Hidden from the dealer')}</Pill>}
-          {evaluation.edited && !evaluation.hidden && <Pill tone="brass" icon="edit">{t('Edited by hand')}</Pill>}
-          {evaluation.details.length > 0 && (
-            <dl>
-              {evaluation.details.map((d) => (
-                <div key={d.label}>
-                  <dt>{sheetWord(d.label)}</dt>
-                  <dd>{d.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {compact && evaluation.images.length > 0 && (
+        <p className="eval-score">
+          <b>{e.score ?? '–'}%</b>
+          <span>{t('Evaluation per shift')}</span>
+        </p>
+        <ShiftFacts e={e} />
+      </div>
+      {e.hidden && <Pill tone="warn" icon="eyeOff">{t('Hidden from the dealer')}</Pill>}
+      {e.edited && !e.hidden && <Pill tone="brass" icon="edit">{t('Edited by hand')}</Pill>}
+      {compact ? (
+        <>
+          <table className="eval-sum">
+            <tbody>
+              {e.sections.map((s) => {
+                const met = s.items.filter((i) => i.ok).length
+                return (
+                  <tr key={s.name}>
+                    <th scope="row">{sheetWord(s.name)}</th>
+                    <td>{s.weight != null ? `${s.weight}%` : ''}</td>
+                    <td className={met < s.items.length && s.weight !== 5 ? 'short' : ''}>
+                      <b>{t('{a} of {b}', { a: met, b: s.items.length })}</b>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {warnings.map((i) => (
+            <p key={i.name} className="eval-warning">
+              <b>{i.remark || t('Warning')}</b>
+              <span>
+                {sheetWord(i.name)}
+                {i.note ? `: ${i.note}` : ''}
+              </span>
+            </p>
+          ))}
+          {e.images.length > 0 && (
             <p className="eval-photo-note">
-              <Icon name="image" size={14} /> {plural(evaluation.images.length, { en: ['{n} photo added', '{n} photos added'], lv: ['{n} foto pievienots', '{n} foto pievienoti'], ru: ['{n} фото добавлено', '{n} фото добавлено', '{n} фото добавлено'] })}
+              <Icon name="image" size={14} /> {plural(e.images.length, { en: ['{n} photo added', '{n} photos added'], lv: ['{n} foto pievienots', '{n} foto pievienoti'], ru: ['{n} фото добавлено', '{n} фото добавлено', '{n} фото добавлено'] })}
             </p>
           )}
-        </div>
-      </div>
-      <ul className="eval-sections">
-        {evaluation.sections.map((s) => {
-          const met = s.items.filter((i) => i.ok).length
-          return (
-            <li key={s.name}>
-              <div className="eval-row">
-                <span>{sheetWord(s.name)}</span>
-                <span className="eval-weight">{s.weight != null ? `${s.weight}%` : ''}</span>
-                <b>{t('{a} of {b}', { a: met, b: s.items.length })}</b>
-              </div>
-              <div className="eval-track" aria-hidden="true">
-                <motion.i initial={{ scaleX: 0 }} animate={{ scaleX: s.items.length ? met / s.items.length : 0 }} transition={{ duration: 0.8 }} />
-              </div>
-              {!compact && (
-                <ul className="eval-items">
-                  {s.items.map((i) => (
-                    <li key={i.name} className={i.ok ? 'ok' : i.ok === false ? 'no' : ''}>
-                      <Icon name={i.ok ? 'check' : 'cross'} size={15} label={i.ok ? t('Met') : t('Not met')} />
-                      <span>{sheetWord(i.name)}</span>
-                      {i.note && <em>{i.note}</em>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {!compact && <Photos images={evaluation.images} />}
-      {evaluation.comment && (
+        </>
+      ) : (
+        <table className={`form${notes ? '' : ' no-notes'}`}>
+          {e.sections.map((s) => (
+            <tbody key={s.name}>
+              <tr className="form-section">
+                <th scope="rowgroup" colSpan={2}>
+                  {sheetWord(s.name)}
+                </th>
+                <td>{s.weight != null ? `${s.weight}%` : ''}</td>
+                <td>{t('Remarks')}</td>
+              </tr>
+              {s.items.map((i) => (
+                <tr key={i.name} className={i.flag ? 'flag' : ''}>
+                  <th scope="row">{sheetWord(i.name)}</th>
+                  <td className="form-tick">
+                    {i.ok === null ? '–' : (
+                      <span className={`tick${i.ok ? ' on' : ' off'}`} role="img" aria-label={i.ok ? t('Met') : t('Not met')}>
+                        {i.ok && <Icon name="check" size={14} />}
+                      </span>
+                    )}
+                  </td>
+                  <td className="form-note">{i.note}</td>
+                  <td className="form-remark">{i.remark && <b>{i.remark}</b>}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      )}
+      {!compact && <Photos images={e.images} />}
+      {e.comment && (
         <blockquote className="eval-comment">
-          <p className="quote-label">{t('From your team manager')}</p>
-          {(compact ? evaluation.comment.split('\n\n').slice(0, 1) : evaluation.comment.split('\n\n')).map((p, i) => (
+          <p className="quote-label">{t('Comment from your team manager')}</p>
+          {(compact ? e.comment.split('\n\n').slice(0, 1) : e.comment.split('\n\n')).map((p, i) => (
             <p key={i}>{p}</p>
           ))}
         </blockquote>
       )}
+      {!compact &&
+        e.others?.map((o, i) => (
+          <div key={i} className="eval-other">
+            <h3 className="card-sub">{t('Earlier evaluation this month')}</h3>
+            <EvaluationView evaluation={o} />
+          </div>
+        ))}
     </div>
   )
 }
@@ -430,7 +459,7 @@ export function feedText(e: FeedEvent): string {
     const name = STAT[e.metric]?.() ?? e.metric
     return e.from === null || e.from === undefined ? t('{stat} is now {to}', { stat: name, to: show(e.metric, e.to ?? null) }) : t('{stat}: {from} to {to}', { stat: name, from: show(e.metric, e.from), to: show(e.metric, e.to ?? null) })
   }
-  if (e.kind === 'lucky' && e.points !== undefined) return t('{points} lucky points: {reason}', { points: `${e.points > 0 ? '+' : ''}${e.points}`, reason: t(e.reason ?? '') })
+  if (e.kind === 'lucky' && e.points !== undefined) return t('{points} lucky points', { points: `${e.points > 0 ? '+' : ''}${e.points}` })
   if (e.kind === 'notice' && e.title) return t('New notice: {title}', { title: e.title })
   if (e.kind === 'rules') return t('The rules or targets were updated')
   return t(e.text)

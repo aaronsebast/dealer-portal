@@ -5,7 +5,7 @@ import { luckyFor, onTarget, previousMonth, show } from '../../shared/metrics.ts
 import type { BoardRow, DealerView, MonthKey, PageKey, Profile, PublicStats, ResultKey, StaffView } from '../../shared/types.ts'
 import { month as monthText, STAT, t } from '../i18n.ts'
 import { rowFor } from '../insights.ts'
-import { CompareDrawer, EvaluationView, Feed, HistoryTable, isTarget, LuckyLedger, LuckyMath, Medal, MonthBars, Notices, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
+import { CompareDrawer, EvaluationView, Feed, HistoryTable, isTarget, LuckyMath, Medal, MonthBars, Notices, targetLabel, TopTen, Trend, UrgentBar } from '../ui/blocks.tsx'
 import { ClockCell, MonthCell, ScoreCells, StatBoard, Strip } from '../ui/board.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Card, Delta, Empty, Num, Pill } from '../ui/kit.tsx'
@@ -40,9 +40,9 @@ export function DealerHome({ view, month, now, act }: { view: DealerView; month:
           </Card>
         )}
         <div className="stack-side">
-          <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
-            <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent' || n.readBy[view.me.id]).slice(0, 2)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
-          </Card>
+          {view.announcements.length > 0 && <Card title={t('Notices')} action={<a className="link" href="#notices">{t('All notices')}</a>}>
+            <Notices notices={view.announcements.filter((n) => n.priority !== 'urgent').slice(0, 1)} now={now} teams={view.teams} meId={view.me.id} onRead={read} />
+          </Card>}
           <Card title={t('Live updates')}>
             <Feed events={view.feed.slice(0, 6)} now={now} />
           </Card>
@@ -79,7 +79,6 @@ export function DealerProfile({ view, profile, month, now, children }: { view: S
       <div className="col-side">
         <Card title={t('Lucky points')}>
           <LuckyMath points={lucky.points} per={view.settings.luckyPerMistake} mistakes={r?.mistakes ?? null} total={r?.totalMistakes ?? null} />
-          <LuckyLedger entries={lucky.entries} limit={6} />
         </Card>
         <Card title={t('Live updates')}>
           <Feed events={view.feed.filter((e) => e.dealerId === profile.person.id).slice(0, 8)} now={now} />
@@ -252,15 +251,13 @@ export function LuckyPage({ view, month }: { view: DealerView; month: MonthKey }
     <div className="page-grid">
       <Card title={t('Lucky points in {month}', { month: monthText(month) })} className="col-main lucky-main">
         <LuckyMath points={s.points} per={per} mistakes={r?.mistakes ?? null} total={r?.totalMistakes ?? null} />
-        <h3 className="card-sub">{t('Where your points came from')}</h3>
-        <LuckyLedger entries={s.entries} />
       </Card>
       <div className="col-side">
         <Card title={t('How it works')}>
           <ol className="how">
             <li>
               <span>1</span>
-              <p>{t('Pit bosses and Scheduling add lucky points when you take an extra shift, cover a break or step in at an emergency table.')}</p>
+              <p>{t('Your lucky points come from the studio’s Google Sheet.')}</p>
             </li>
             <li>
               <span>2</span>

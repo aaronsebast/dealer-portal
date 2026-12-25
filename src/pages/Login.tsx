@@ -119,20 +119,13 @@ export function Login({ portal }: { portal: Portal }) {
               </button>
             </div>
           )}
-          {portal.demoLogo && (
+          {portal.demoLogo && !portal.config.brand.logo && (
             <div className="demo-box">
               <div>
                 <b>{t('Company logo')}</b>
-                <p>{portal.config.brand.logo ? t('Saved in this browser only.') : t('Add it to see the portal in your company’s style. It stays in this browser.')}</p>
+                <p>{t('Add it once and it is locked in this browser.')}</p>
               </div>
-              <div className="row-actions">
-                <LogoButton has={!!portal.config.brand.logo} onPick={portal.demoLogo} />
-                {portal.config.brand.logo && (
-                  <button className="icon-btn" onClick={() => portal.demoLogo!(null)} aria-label={t('Remove')}>
-                    <Icon name="trash" size={16} />
-                  </button>
-                )}
-              </div>
+              <LogoButton onPick={portal.demoLogo} />
             </div>
           )}
           {portal.config.demo && <p className="auth-note">{t('Everyone in the demo is made up. It resets every hour.')}</p>}

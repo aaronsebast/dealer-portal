@@ -34,7 +34,7 @@ export function ReaderStrip({ view, now, children }: { view: StaffView; now: num
       <div>
         <b>{waiting ? t('No sheets are being read yet') : bad ? t('Reading has stopped') : r?.reading ? plural(r.reading, { en: ['Reading {n} changed sheet', 'Reading {n} changed sheets'], lv: ['Nolasa {n} mainītu tabulu', 'Nolasa {n} mainītas tabulas'], ru: ['Читает {n} изменённую таблицу', 'Читает {n} изменённые таблицы', 'Читает {n} изменённых таблиц'] }) : plural(linked, { en: ['Reading {n} sheet live', 'Reading {n} sheets live'], lv: ['Tiešsaistē lasa {n} tabulu', 'Tiešsaistē lasa {n} tabulas'], ru: ['Читает {n} таблицу онлайн', 'Читает {n} таблицы онлайн', 'Читает {n} таблиц онлайн'] })}</b>
         <small>
-          {r?.error ? r.error : waiting ? t('Follow the steps below to connect Google Sheets.') : `${t('Last look {ago}', { ago: ago(last, now) })}. ${t('Looks every {n} seconds.', { n: r?.every ?? 60 })}`}
+          {r?.error ? r.error : waiting ? t('Follow the steps below to connect Google Sheets.') : `${t('Last look {ago}', { ago: ago(last, now) })}. ${t('Looks every {n} seconds.', { n: r?.every ?? 60 })}${r?.oldest ? ` ${t('Every sheet read in full within the last {n} seconds.', { n: Math.max(1, Math.ceil((now - r.oldest) / 1000)) })}` : ''}`}
         </small>
       </div>
       {children}
@@ -155,11 +155,11 @@ export function SheetsPage({ view, portal, now }: { view: StaffView; portal: Por
           </li>
           <li>
             <Icon name="bolt" size={16} />
-            <span>{t('Only sheets that changed are opened, so updates arrive within seconds.')}</span>
+            <span>{t('Changed sheets are read within seconds. All the others are read again in full, round the clock.')}</span>
           </li>
           <li>
-            <Icon name="edit" size={16} />
-            <span>{t('Your edits stay in the portal and never go back to the sheet.')}</span>
+            <Icon name="check" size={16} />
+            <span>{t('Every tab, column and tick box is read, then checked a second time by LSK.')}</span>
           </li>
         </ul>
         {sync.problems.length > 0 && (
@@ -323,7 +323,7 @@ export function SheetsPage({ view, portal, now }: { view: StaffView; portal: Por
               void run({ type: 'settings.update', settings: { ...view.settings, luckySheetId: id } }, t('Saved'))
             }}
           >
-            <Field label={t('Google Sheet link')} hint={t('A sheet with a tab called Lucky points: Date, GP ID, Points, Reason, Added by.')}>
+            <Field label={t('Google Sheet link')} hint={t('A sheet with a tab called Lucky points: Date, GP ID, Points.')}>
               {(id) => <input id={id} value={lucky} onChange={(e) => setLucky(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" inputMode="url" />}
             </Field>
             <ErrorLine error={error} />
@@ -342,6 +342,7 @@ export function SheetsPage({ view, portal, now }: { view: StaffView; portal: Por
                 <th className="left name">{t(ROLE_NAMES.dealer)}</th>
                 <th className="left">{t('Sheet')}</th>
                 <th className="left">{t('Last read')}</th>
+                <th className="left">{t('Read in full')}</th>
                 <th className="left">{t('Problems')}</th>
               </tr>
             </thead>
@@ -370,6 +371,7 @@ export function SheetsPage({ view, portal, now }: { view: StaffView; portal: Por
                     )}
                   </td>
                   <td className="left muted">{s?.at ? ago(s.at, now) : t('Not yet')}</td>
+                  <td className="left muted">{s?.tabs ? t('{tabs} tabs, {cells} cells', { tabs: s.tabs, cells: s.cells ?? 0 }) : '–'}</td>
                   <td className="left">
                     {s?.problems.length ? (
                       <ul className="problems inline">

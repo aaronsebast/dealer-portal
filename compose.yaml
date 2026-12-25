@@ -1,0 +1,21 @@
+# Keeps the portal running day and night: it starts again by itself after a crash or a reboot.
+services:
+  portal:
+    build: .
+    restart: always
+    env_file: .env
+    environment:
+      DATA_FILE: /data/portal-data.json
+      GOOGLE_KEY: /run/secrets/google-key.json
+    ports:
+      # Put an HTTPS proxy in front (Caddy, nginx, Cloudflare). The portal itself is not opened to the internet.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - data:/data
+      - ./google-key.json:/run/secrets/google-key.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:

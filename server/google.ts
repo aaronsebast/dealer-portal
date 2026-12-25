@@ -67,32 +67,50 @@ export function makePacer(max: number, windowMs = 60_000) {
 interface GridCell {
   effectiveValue?: { numberValue?: number; stringValue?: string; boolValue?: boolean }
   formattedValue?: string
-  effectiveFormat?: { numberFormat?: { type?: string } }
+  effectiveFormat?: { numberFormat?: { type?: string }; backgroundColor?: { red?: number; green?: number; blue?: number } }
 }
 interface Grid {
-  sheets?: { properties?: { title?: string }; data?: { startRow?: number; startColumn?: number; rowData?: { values?: GridCell[] }[] }[] }[]
+  sheets?: {
+    properties?: { title?: string; hidden?: boolean }
+    merges?: { startRowIndex?: number; endRowIndex?: number; startColumnIndex?: number; endColumnIndex?: number }[]
+    data?: { startRow?: number; startColumn?: number; rowData?: { values?: GridCell[] }[]; rowMetadata?: { hiddenByUser?: boolean; hiddenByFilter?: boolean }[]; columnMetadata?: { hiddenByUser?: boolean }[] }[]
+  }[]
 }
 
 /** Google counts days from 30 December 1899. */
 export const serialToIso = (n: number) => new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86_400_000).toISOString().slice(0, 10)
 
+/** A time of day from the part of the number after the point. */
+const serialToTime = (n: number) => {
+  const minutes = Math.round((n - Math.floor(n)) * 1440) % 1440
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+/** The red people use to mark a warning, not the dark tones of headings. */
+const isRed = (c?: { red?: number; green?: number; blue?: number }) => !!c && (c.red ?? 0) > 0.72 && (c.green ?? 0) < 0.5 && (c.blue ?? 0) < 0.55
+
 /** Turns Google's cells into the rows the parser reads. Empty rows and columns at the end are dropped. */
-export function toTab(data: NonNullable<Grid['sheets']>[number]['data']): RawTab {
+export function toTab(data: NonNullable<Grid['sheets']>[number]['data'], sheet?: NonNullable<Grid['sheets']>[number]): RawTab {
+  const red: string[] = []
+  const hiddenRows: number[] = []
+  const hiddenCols: number[] = []
   const values: unknown[][] = []
   const display: string[][] = []
   for (const block of data ?? []) {
+    block.rowMetadata?.forEach((m, i) => (m.hiddenByUser || m.hiddenByFilter) && hiddenRows.push((block.startRow ?? 0) + i))
+    block.columnMetadata?.forEach((m, i) => m.hiddenByUser && hiddenCols.push((block.startColumn ?? 0) + i))
     block.rowData?.forEach((row, r) => {
       const y = (block.startRow ?? 0) + r
       row.values?.forEach((cell, c) => {
         const x = (block.startColumn ?? 0) + c
         const v = cell.effectiveValue
+        if (isRed(cell.effectiveFormat?.backgroundColor)) red.push(`${y},${x}`)
         if (!v && !cell.formattedValue) return
         while (values.length <= y) {
           values.push([])
           display.push([])
         }
         const type = cell.effectiveFormat?.numberFormat?.type
-        const date = v?.numberValue !== undefined && (type === 'DATE' || type === 'DATE_TIME') ? serialToIso(v.numberValue) : null
+        const date = v?.numberValue !== undefined && (type === 'DATE' || type === 'DATE_TIME') ? serialToIso(v.numberValue) + (type === 'DATE_TIME' && v.numberValue % 1 ? ` ${serialToTime(v.numberValue)}` : '') : null
         values[y]![x] = date ?? v?.boolValue ?? v?.numberValue ?? v?.stringValue ?? ''
         display[y]![x] = date ?? cell.formattedValue ?? String(values[y]![x])
       })
@@ -100,14 +118,18 @@ export function toTab(data: NonNullable<Grid['sheets']>[number]['data']): RawTab
   }
   const width = Math.max(0, ...values.map((r) => r.length))
   const fill = <T,>(rows: T[][]) => rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ('' as T)))
-  return { values: fill(values), display: fill(display) }
+  const merges = (sheet?.merges ?? []).map((m) => [m.startRowIndex ?? 0, m.startColumnIndex ?? 0, (m.endRowIndex ?? 0) - (m.startRowIndex ?? 0), (m.endColumnIndex ?? 0) - (m.startColumnIndex ?? 0)] as [number, number, number, number])
+  return {
+    values: fill(values),
+    display: fill(display),
+    ...(sheet?.properties?.hidden ? { hidden: true } : {}),
+    ...(hiddenRows.length ? { hiddenRows } : {}),
+    ...(hiddenCols.length ? { hiddenCols } : {}),
+    ...(merges.length ? { merges } : {}),
+    ...(red.length ? { red } : {}),
+  }
 }
 
-/** Only the tabs the portal needs: Results, Lucky points, and evaluations from this year and last. */
-export const wantedTab = (name: string, year = new Date().getFullYear()) => {
-  const n = name.trim()
-  return /^(results|lucky points)$/i.test(n) || (MONTH_TAB.test(n) && Number(n.slice(-4)) >= year - 1)
-}
 export const isMonthTab = (name: string) => MONTH_TAB.test(name.trim())
 
 export interface GoogleOptions {
@@ -121,6 +143,8 @@ export interface GoogleOptions {
 
 export function makeGoogle({ key, fetch: get = fetch, perMinute = 50, backoffMs = 1000 }: GoogleOptions) {
   const pace = makePacer(perMinute)
+  /** One sheet from top to bottom: every tab, column, row, tick and joined cell. */
+  const FIELDS = 'sheets(properties(title,hidden),merges,data(startRow,startColumn,rowMetadata(hiddenByUser,hiddenByFilter),columnMetadata(hiddenByUser),rowData(values(effectiveValue,formattedValue,effectiveFormat(numberFormat(type),backgroundColor)))))'
   let token: { value: string; until: number } | null = null
 
   async function signIn(): Promise<string> {
@@ -173,6 +197,7 @@ export function makeGoogle({ key, fetch: get = fetch, perMinute = 50, backoffMs 
 
   return {
     email: key.client_email,
+    perMinute,
 
     /** Every sheet shared with the reader account, with when each one last changed. One call covers up to 1,000. */
     async list(): Promise<DriveFile[]> {
@@ -207,13 +232,12 @@ export function makeGoogle({ key, fetch: get = fetch, perMinute = 50, backoffMs 
     },
 
     async sheet(id: string, modified?: number): Promise<RawSheet> {
-      const fields = 'sheets(properties(title),data(startRow,startColumn,rowData(values(effectiveValue,formattedValue,effectiveFormat(numberFormat(type))))))'
       try {
-        const grid = (await (await read(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}?${new URLSearchParams({ fields })}`, true)).json()) as Grid
+        const grid = (await (await read(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}?${new URLSearchParams({ fields: FIELDS })}`, true)).json()) as Grid
         const tabs: RawSheet['tabs'] = {}
         for (const s of grid.sheets ?? []) {
           const title = s.properties?.title?.trim() ?? ''
-          if (wantedTab(title)) tabs[title] = toTab(s.data)
+          if (title && title !== '__proto__') tabs[title] = toTab(s.data, s)
         }
         return { sheetId: id, modified, tabs }
       } catch (e) {

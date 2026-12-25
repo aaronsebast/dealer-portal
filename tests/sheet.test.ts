@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseDealerSheet, parseLucky, readCell, toIsoDate } from '../shared/sheet.ts'
-import { dealerSheet, resultsTab, tab } from './fixtures.ts'
+import { parseDealerSheet, parseEvaluation, parseLucky, readCell, readWhen, toIsoDate, unreadCells } from '../shared/sheet.ts'
+import { dealerSheet, resultsTab, studioForm, tab } from './fixtures.ts'
 
 const NOW = new Date('2026-12-24T12:00:00Z')
 
@@ -73,4 +73,43 @@ test('reads the lucky points tab and flags unknown IDs', () => {
   ])
   assert.match(problems[0]!, /GP-99/)
   assert.equal(toIsoDate('31.02.2026'), null)
+})
+
+test('reads the studio form exactly as it is laid out: date, time, table, ticks, notes, remarks and warnings', () => {
+  const e = parseEvaluation(studioForm(), '2026-12')!
+  assert.deepEqual([e.date, e.time, e.table, e.score], ['2026-12-09', '11:20', 'Baccarat 7', 100])
+  assert.deepEqual(e.details, [{ label: 'Date & Time', value: '9/12/2026; 11:20' }, { label: 'Table', value: 'Baccarat 7' }])
+  assert.deepEqual(e.sections.map((s) => [s.weight, s.items.length]), [[20, 4], [20, 4], [20, 4], [20, 4], [15, 2], [5, 4]])
+  assert.deepEqual(e.sections[1]!.items[2], { name: 'Movement & posture', ok: true, note: 'Invented note', remark: 'WARNING', flag: true })
+  assert.equal(e.sections[4]!.items[1]!.name, 'Ro Approvals')
+  assert.deepEqual(e.sections[5]!.items.map((i) => i.ok), [false, true, false, false])
+  assert.equal(e.comment, 'First invented paragraph.\n\nSecond invented paragraph.')
+  assert.deepEqual(unreadCells(studioForm(), e), [])
+})
+
+test('knows day from month by the tab, whichever way round it is written', () => {
+  assert.deepEqual(readWhen('8/12/2026; 10:34', '2026-12'), { date: '2026-12-08', time: '10:34' })
+  assert.deepEqual(readWhen('12/8/2026 9.05', '2026-12'), { date: '2026-12-08', time: '09:05' })
+  assert.deepEqual(readWhen('2026-12-08 10:34', '2026-12'), { date: '2026-12-08', time: '10:34' })
+  assert.deepEqual(readWhen('soon', '2026-12'), { date: null, time: null })
+})
+
+test('a criterion that disappears, or text that fits nowhere, is reported', () => {
+  const sheet = dealerSheet('x')
+  sheet.tabs = { Results: sheet.tabs.Results!, 'V9 template': studioForm({ empty: true, score: '0%' }), 'December 2026': studioForm({ drop: 'Reactions' }) }
+  assert.deepEqual(parseDealerSheet(sheet, NOW).gaps, ['December 2026: the criterion "Reactions" is missing from the form.'])
+  sheet.tabs['December 2026'] = studioForm()
+  assert.deepEqual(parseDealerSheet(sheet, NOW).gaps, [])
+})
+
+test('two forms in one tab are both read, the newest first', () => {
+  const a = studioForm({ when: '3/12/2026; 09:00', score: '90%' })
+  const b = studioForm({ when: '20/12/2026; 18:00', score: '95%' })
+  const both = { values: a.values.map((r, i) => [...r, '', ...(b.values[i] ?? [])]), display: a.display.map((r, i) => [...r, '', ...(b.display[i] ?? [])]) }
+  const e = parseEvaluation(both, '2026-12')!
+  assert.deepEqual([e.score, e.date, e.others!.length, e.others![0]!.score], [95, '2026-12-20', 1, 90])
+})
+
+test('takes the targets from the line above the columns', () => {
+  assert.deepEqual(parseDealerSheet(dealerSheet('x'), NOW).targets, { bjPod: 3.7, baPod: 33.5, wheel: 0.5 })
 })

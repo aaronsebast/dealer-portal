@@ -8,6 +8,7 @@ import { DealerControl } from './pages/DealerControl.tsx'
 import { DealerHome, DealerProfile, Evaluations, LuckyPage, StatPage } from './pages/Dealer.tsx'
 import { ChangePassword, Login } from './pages/Login.tsx'
 import { Ranking } from './pages/Ranking.tsx'
+import { SheetPage } from './pages/Sheet.tsx'
 import { SheetsPage } from './pages/Sheets.tsx'
 import { Directory, StudioOverview, TeamOverview } from './pages/Staff.tsx'
 import { usePortal, type Portal } from './portal.ts'
@@ -16,7 +17,6 @@ import { feedText } from './ui/blocks.tsx'
 import { Clock } from './ui/board.tsx'
 import { Loading, Wordmark } from './ui/Brand.tsx'
 import { Icon, type IconName } from './ui/icons.tsx'
-import { matchLogo } from './ui/logo.ts'
 import { LangSwitch } from './ui/LangSwitch.tsx'
 import { ago, Avatar, Empty, Toasts, useNow, useToast } from './ui/kit.tsx'
 
@@ -46,6 +46,7 @@ const NAV: Record<View['role'], { group: (() => string) | null; id: string; item
         ...STAT_ROUTES.map((s) => ({ route: `stat-${s.k}`, label: s.label, icon: s.icon, month: true })),
         { route: 'lucky', label: () => t('Lucky points'), icon: 'clover', month: true },
         { route: 'evaluations', label: () => t('Evaluations'), icon: 'clipboard' },
+        { route: 'sheet', label: () => t('My sheet'), icon: 'table' },
       ],
     },
     {
@@ -87,7 +88,7 @@ const NAV: Record<View['role'], { group: (() => string) | null; id: string; item
         { route: 'notices', label: () => t('Notices'), icon: 'megaphone', badge: 'notices' },
         { route: 'lucky', label: () => t('Lucky points'), icon: 'clover', month: true },
         { route: 'people', label: () => t('People and teams'), icon: 'key' },
-        { route: 'rules', label: () => t('Rules and logo'), icon: 'sliders' },
+        { route: 'rules', label: () => t('Rules'), icon: 'sliders' },
       ],
     },
     {
@@ -345,15 +346,19 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
   }
 
   const items = allItems(view)
-  const dealerId = route.startsWith('dealer-') ? route.slice(7) : null
+  const sheetOf = staff && route.startsWith('sheet-') ? route.slice(6) : null
+  const dealerId = route.startsWith('dealer-') ? route.slice(7) : sheetOf
   const profile = dealerId && staff ? staff.profiles.find((p) => p.person.id === dealerId) : null
-  const item = items.find((n) => n.route === route) ?? (dealerId ? { route, label: () => t('Dealers'), icon: 'users' as const, month: true } : items[0]!)
+  const item = items.find((n) => n.route === route) ?? (dealerId ? { route, label: () => t('Dealers'), icon: 'users' as const, month: !sheetOf } : items[0]!)
   const stale = !view.syncedAt || now - view.syncedAt > 3 * 60_000
 
   let heading = item.label()
   let sub: React.ReactNode = null
   let actions: { label: string; href: string; icon: IconName; primary?: boolean }[] = []
-  if (profile) {
+  if (profile && sheetOf) {
+    heading = profile.person.name
+    sub = `${profile.person.id}. ${t('The whole Google Sheet, as the portal last read it.')}`
+  } else if (profile) {
     heading = profile.person.name
     sub = `${profile.person.id}${profile.teamName ? `, ${profile.teamName}` : ''}. ${t('Full profile, including evaluations and lucky points.')}`
   } else if (route === 'home' && view.role === 'dealer') {
@@ -362,7 +367,7 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
   } else if (route === 'home' && view.role === 'tm') {
     heading = view.teamName ?? t('No team yet')
     sub = t('Your team’s numbers for {month}, live from the sheets.', { month: monthText(month) })
-    actions = [
+    if (!view.readOnly) actions = [
       { label: t('Post to my team'), href: '#notices', icon: 'megaphone', primary: true },
       { label: t('All dealers'), href: '#dealers', icon: 'users' },
     ]
@@ -370,15 +375,18 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
     heading = t('Studio overview')
     sub = t('{month}. {n} dealers in {teams} teams.', { month: monthText(month), n: staff!.profiles.filter((p) => p.person.active).length, teams: view.teams.length })
     actions = [
-      { label: t('Send a notice'), href: '#notices', icon: 'megaphone', primary: true },
+      ...(view.readOnly ? [] : [{ label: t('Send a notice'), href: '#notices', icon: 'megaphone' as const, primary: true }]),
       { label: t('Reports'), href: '#reports', icon: 'chart' },
     ]
   } else if (route === 'ranking') {
     sub = view.role === 'dealer' ? t('The top 10 for the month, and your own place. Choose a name to see their numbers.') : t('Every ranked dealer, by final score from their sheet.')
   }
 
+  if (route === 'sheet' && view.role === 'dealer') sub = t('Your whole Google Sheet, as the portal last read it.')
+
   let page: React.ReactNode
-  if (dealerId) {
+  if (sheetOf) page = <SheetPage key={sheetOf} dealerId={sheetOf} view={view} portal={portal} now={now} />
+  else if (dealerId) {
     page = profile ? (
       <DealerProfile view={staff!} profile={profile} month={month} now={now}>
         <DealerControl view={staff!} profile={profile} month={month} now={now} portal={portal} onViewAs={(id) => onViewAs?.(id)} />
@@ -392,6 +400,7 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
     if (stat && STAT_ROUTES.some((s) => s.k === stat)) page = <StatPage view={view} k={stat} month={month} />
     else if (route === 'evaluations' && !view.hidden.includes('evaluations')) page = <Evaluations profile={view.profile} initial={month} />
     else if (route === 'lucky' && !view.hidden.includes('lucky')) page = <LuckyPage view={view} month={month} />
+    else if (route === 'sheet') page = <SheetPage dealerId={view.me.id} view={view} portal={portal} now={now} />
     else page = <DealerHome view={view} month={month} now={now} act={portal.act} />
   } else if (route === 'dealers') page = <Directory view={staff!} month={month} act={portal.act} />
   else if (view.role === 'om' && route === 'lucky') page = <LuckyAdmin view={staff!} act={portal.act} month={month} />
@@ -503,8 +512,8 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
           <div className="page-head">
             <div>
               {dealerId && (
-                <a className="crumb" href="#dealers">
-                  {t('Dealers')} <Icon name="chevron" size={13} />
+                <a className="crumb" href={sheetOf ? `#dealer-${dealerId}` : '#dealers'}>
+                  {sheetOf ? t('Back to the profile') : t('Dealers')} <Icon name="chevron" size={13} />
                 </a>
               )}
               <h1>
@@ -559,7 +568,6 @@ function Root() {
   const { view, status } = portal
   const [intro, setIntro] = useState(true)
   const logo = (view && 'brandLogo' in view ? view.brandLogo : null) ?? portal.config.brand.logo ?? null
-  useEffect(() => void matchLogo(logo), [logo])
   useEffect(() => {
     const timer = setTimeout(() => setIntro(false), logo ? 1700 : 1300)
     return () => clearTimeout(timer)

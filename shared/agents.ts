@@ -1,4 +1,5 @@
-import { emptyResult, improvement, METRICS, monthIndex, show } from './metrics.ts'
+import { emptyResult, improvement, METRICS, monthIndex, show, TARGET_KEYS } from './metrics.ts'
+import { sizeOf } from './mirror.ts'
 import { parseDealerSheet, parseLucky, readCell, type RawSheet, type RawTab } from './sheet.ts'
 import type { AgentId, AgentStatus, Alert, Data, FeedEvent, LuckyEntry, MonthResult, Person, ResultKey } from './types.ts'
 
@@ -125,6 +126,8 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
       continue
     }
     const parsed = parseDealerSheet(sheet, date)
+    for (const [i, text] of parsed.gaps.entries()) pending.push({ key: `form:${person.id}:${i}`, severity: 'warn', agent: 'evaluation', dealerId: person.id, text: `${person.name} (${person.id}): ${text}` })
+    tally.evaluation.issues += parsed.gaps.length
     if (fromTotal) parsed.results = parsed.results.map((r) => ({ ...r, mistakes: r.totalMistakes }))
     const problems = [...parsed.problems]
     if (parsed.gpId && !sameId(parsed.gpId, person.id)) {
@@ -161,8 +164,10 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
       tally.evaluation.checked += parsed.evaluations.length
       next.evaluations[person.id] = parsed.evaluations
     }
-    next.sync.sheets[person.id] = { at: now, modified: sheet.modified ?? null, problems }
+    next.sync.sheets[person.id] = { at: now, modified: sheet.modified ?? null, problems, ...sizeOf(sheet), targets: parsed.targets }
   }
+
+  next = sheetTargets(next, pending)
 
   if (payload.lucky) {
     const known = new Set(next.people.map((p) => p.id))
@@ -195,7 +200,7 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
     seen.add(p.key)
   }
   const touched = new Set((payload.sheets ?? []).map((s) => next.people.find((p) => p.sheetId === s.sheetId)?.id).filter(Boolean) as string[])
-  next = settle(next, (k) => /^(range|link|open):/.test(k) && touched.has(k.split(':')[1]!), seen)
+  next = settle(next, (k) => /^(range|link|open|form|target):/.test(k) && touched.has(k.split(':')[1]!), seen)
 
   next.sync.lastAt = now
   next.updatedAt = now
@@ -205,8 +210,27 @@ export function ingest(data: Data, payload: SyncPayload, now: number, id: () => 
   return next
 }
 
-/** A second, independent read: header text and the numbers as the sheet displays them. */
-export function crossRead(sheet: RawSheet, mistakes: 'mistakes' | 'total mistakes' = 'mistakes'): Partial<Record<ResultKey, number | null>> | null {
+/**
+ * While the portal is read only, the targets come from the sheets too: the line above the columns
+ * of the Results tab. Most sheets agree. One that says something else is reported.
+ */
+function sheetTargets(data: Data, pending: Omit<Alert, 'id' | 'at' | 'first' | 'count' | 'resolved'>[]): Data {
+  if (!data.readOnly) return data
+  const targets = { ...data.settings.targets }
+  for (const key of TARGET_KEYS) {
+    const said = data.people.flatMap((p) => (p.active && data.sync.sheets[p.id]?.targets?.[key] !== undefined ? [{ p, v: data.sync.sheets[p.id]!.targets![key]! }] : []))
+    if (!said.length) continue
+    const votes = new Map<number, number>()
+    for (const { v } of said) votes.set(v, (votes.get(v) ?? 0) + 1)
+    const value = [...votes].sort((a, b) => b[1] - a[1] || Number(b[0] === targets[key].value) - Number(a[0] === targets[key].value))[0]![0]
+    if (value > 0) targets[key] = { ...targets[key], value }
+    for (const { p, v } of said) if (v !== value) pending.push({ key: `target:${p.id}:${key}`, severity: 'warn', agent: 'lsk', dealerId: p.id, text: `${p.name} (${p.id}): the sheet has a ${METRICS[key].label} target of ${METRICS[key].format(v)}, but most sheets have ${METRICS[key].format(value)}.` })
+  }
+  return { ...data, settings: { ...data.settings, targets } }
+}
+
+/** A second, independent read of every month: header text and the numbers as the sheet displays them. */
+export function crossRead(sheet: RawSheet, mistakes: 'mistakes' | 'total mistakes' = 'mistakes'): { month: number; values: Partial<Record<ResultKey, number | null>> }[] | null {
   const tab = Object.entries(sheet.tabs ?? {}).find(([n]) => n.trim().toLowerCase() === 'results')?.[1]
   if (!tab) return null
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim()
@@ -214,22 +238,27 @@ export function crossRead(sheet: RawSheet, mistakes: 'mistakes' | 'total mistake
   if (head < 0) return null
   const names: Record<string, ResultKey> = { 'bj pod': 'bjPod', 'ba pod': 'baPod', 'wheel acc': 'wheel', 'final score': 'finalScore', [mistakes]: 'mistakes', evaluation: 'evaluation', 'table hours': 'hours' }
   const cols: Partial<Record<ResultKey, number>> = {}
+  const unseen = tab.hiddenCols ?? []
   tab.display[head]!.forEach((c, i) => {
     const key = names[norm(String(c))]
-    if (key && cols[key] === undefined) cols[key] = i
+    if (key && (cols[key] === undefined || (unseen.includes(cols[key]!) && !unseen.includes(i)))) cols[key] = i
   })
   const monthCol = tab.display[head]!.findIndex((c) => norm(String(c)) === 'month')
-  const row = tab.display.slice(head + 1).find((r) => monthIndex(String(r[monthCol] ?? '')) >= 0)
-  if (!row) return null
-  const out: Partial<Record<ResultKey, number | null>> = {}
-  for (const [key, c] of Object.entries(cols) as [ResultKey, number][]) {
-    const cell = readCell(undefined, row[c])
-    let v = cell.num
-    if (v !== null && key === 'wheel' && v > 1.5) v /= 100
-    if (v !== null && key === 'evaluation' && (cell.percent || v <= 1.5)) v *= 100
-    out[key] = v === null ? null : Math.round(v * 1e4) / 1e4
+  const out: { month: number; values: Partial<Record<ResultKey, number | null>> }[] = []
+  for (const row of tab.display.slice(head + 1)) {
+    const month = monthIndex(String(row[monthCol] ?? ''))
+    if (month < 0) continue
+    const values: Partial<Record<ResultKey, number | null>> = {}
+    for (const [key, c] of Object.entries(cols) as [ResultKey, number][]) {
+      const cell = readCell(undefined, row[c])
+      let v = cell.num
+      if (v !== null && key === 'wheel' && v > 1.5) v /= 100
+      if (v !== null && key === 'evaluation' && (cell.percent || v <= 1.5)) v *= 100
+      values[key] = v === null ? null : Math.round(v * 1e4) / 1e4
+    }
+    out.push({ month, values })
   }
-  return out
+  return out.length ? out : null
 }
 
 const agentFor = (key: ResultKey): AgentId => AGENT_IDS.find((a) => AGENT_INFO[a].keys.includes(key)) ?? 'lsk'
@@ -255,14 +284,18 @@ export function supervise(data: Data, payload: SyncPayload, now: number, id: () 
     if (!person || sheet.error) continue
     touched.add(person.id)
     const second = crossRead(sheet, data.settings.mistakesColumn === 'totalMistakes' ? 'total mistakes' : 'mistakes')
-    const stored = next.results[person.id]?.[0]
-    if (!second || !stored) continue
-    for (const [key, v] of Object.entries(second) as [ResultKey, number | null][]) {
-      checked++
-      const mine = stored[key]
-      const same = v === null || mine === null ? v === mine : Math.abs(v - mine) < 0.006
-      if (!same) {
-        flag({ key: `check:${person.id}:${key}`, severity: 'error', agent: agentFor(key), dealerId: person.id, text: `Double check failed for ${person.name} (${person.id}): ${METRICS[key].label} shows ${v ?? 'nothing'} in the sheet but ${mine ?? 'nothing'} in the portal.` })
+    // A sheet linked to the wrong dealer was not imported, so there is nothing to compare.
+    if (!second || next.alerts.some((a) => !a.resolved && a.key === `link:${person.id}`)) continue
+    const left = [...(next.results[person.id] ?? [])]
+    for (const { month, values } of second) {
+      const i = left.findIndex((r) => Number(r.month.slice(5)) === month + 1)
+      const [stored] = i >= 0 ? left.splice(i, 1) : []
+      for (const [key, v] of Object.entries(values) as [ResultKey, number | null][]) {
+        checked++
+        const mine = stored?.[key] ?? null
+        const same = v === null || mine === null ? v === mine : Math.abs(v - mine) < 0.006
+        if (same || next.alerts.some((a) => !a.resolved && a.key === `range:${person.id}:${stored?.month}:${key}`)) continue
+        flag({ key: `check:${person.id}:${stored?.month ?? month}:${key}`, severity: 'error', agent: agentFor(key), dealerId: person.id, text: `Double check failed for ${person.name} (${person.id})${stored ? `, ${stored.month}` : ''}: ${METRICS[key].label} shows ${v ?? 'nothing'} in the sheet but ${mine ?? 'nothing'} in the portal.` })
       }
     }
   }

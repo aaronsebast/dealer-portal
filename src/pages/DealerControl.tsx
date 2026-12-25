@@ -6,7 +6,7 @@ import { ago, month as monthText, sheetWord, t } from '../i18n.ts'
 import type { Portal } from '../portal.ts'
 import { Icon, type IconName } from '../ui/icons.tsx'
 import { Button, Card, Field, Modal, Pill, Switch, useToast } from '../ui/kit.tsx'
-import { PersonModal, REASONS } from './Admin.tsx'
+import { PersonModal } from './Admin.tsx'
 import { EditStatsModal, ErrorLine, useRun } from './Control.tsx'
 
 type Act = Portal['act']
@@ -16,7 +16,7 @@ const PAGE_HINT: Record<PageKey, () => string> = {
   ranking: () => t('The ranking page, their place and the top 10'),
   topStats: () => t('Opening a top 10 name to see PODs, wheel and mistakes'),
   evaluations: () => t('Evaluation forms, comments and photos'),
-  lucky: () => t('The lucky points page and history'),
+  lucky: () => t('The lucky points page'),
 }
 const PAGES = Object.keys(PAGE_NAMES) as PageKey[]
 
@@ -54,15 +54,18 @@ export function DealerControl({ view, profile, month, now, portal, onViewAs }: {
     setReading(false)
     toast(res.error ? { title: t(res.error), tone: 'bad' } : { title: t('Sheet read again'), tone: 'good' })
   }
+  const locked = view.readOnly
+  const later = t('Off for now')
   const actions: { icon: IconName; label: string; note: string; run: () => void; disabled?: boolean }[] = [
     { icon: 'eye', label: t('See their portal'), note: t('Exactly what they see'), run: () => onViewAs(p.id), disabled: !p.active },
+    { icon: 'table', label: t('Their sheet'), note: t('Every tab and column'), run: () => (location.hash = `sheet-${p.id}`), disabled: !p.sheetId },
     ...(om
       ? [
-          { icon: 'edit' as const, label: t('Edit stats'), note: profile.edited[month]?.length ? t('{n} edited by hand', { n: profile.edited[month]!.length }) : t('Score, PODs, mistakes'), run: () => setOpen('stats') },
-          { icon: 'clipboard' as const, label: t('Edit evaluation'), note: ev ? (ev.hidden ? t('Hidden from them') : ev.edited ? t('Edited by hand') : t('Score, ticks, comment')) : t('None this month'), run: () => setOpen('evaluation'), disabled: !ev },
-          { icon: 'clover' as const, label: t('Lucky points'), note: t('Add or take away'), run: () => setOpen('lucky') },
-          { icon: 'megaphone' as const, label: t('Send a notice'), note: t('Only to them'), run: () => setOpen('notice') },
           { icon: 'key' as const, label: t('Account'), note: t('Password, team, sheet'), run: () => setOpen('account') },
+          { icon: 'edit' as const, label: t('Edit stats'), note: locked ? later : profile.edited[month]?.length ? t('{n} edited by hand', { n: profile.edited[month]!.length }) : t('Score, PODs, mistakes'), run: () => setOpen('stats'), disabled: locked },
+          { icon: 'clipboard' as const, label: t('Edit evaluation'), note: locked ? later : ev ? (ev.hidden ? t('Hidden from them') : ev.edited ? t('Edited by hand') : t('Score, ticks, comment')) : t('None this month'), run: () => setOpen('evaluation'), disabled: locked || !ev },
+          { icon: 'clover' as const, label: t('Lucky points'), note: locked ? later : t('Add or take away'), run: () => setOpen('lucky'), disabled: locked },
+          { icon: 'megaphone' as const, label: t('Send a notice'), note: locked ? later : t('Only to them'), run: () => setOpen('notice'), disabled: locked },
         ]
       : []),
   ]
@@ -207,14 +210,14 @@ function EvaluationModal({ profile, evaluation, act, onClose }: { profile: Profi
 function LuckyModal({ profile, act, onClose }: { profile: Profile; act: Act; onClose: () => void }) {
   const { run, busy, error } = useRun(act)
   const today = new Date().toLocaleDateString('en-CA')
-  const [form, setForm] = useState({ points: '24', reason: REASONS[0]!, date: today })
+  const [form, setForm] = useState({ points: '24', date: today })
   return (
     <Modal title={t('Lucky points for {name}', { name: profile.person.name })} onClose={onClose}>
       <form
         className="form-grid"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (await run({ type: 'lucky.add', dealerId: profile.person.id, points: Number(form.points), reason: form.reason, date: form.date }, t('Lucky points added'))) onClose()
+          if (await run({ type: 'lucky.add', dealerId: profile.person.id, points: Number(form.points), date: form.date }, t('Lucky points added'))) onClose()
         }}
       >
         <Field label={t('Points')} hint={t('Use a minus to take points away.')}>
@@ -222,18 +225,6 @@ function LuckyModal({ profile, act, onClose }: { profile: Profile; act: Act; onC
         </Field>
         <Field label={t('Date')}>{(id) => <input id={id} type="date" max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />}</Field>
         <div className="full">
-          <Field label={t('Reason')}>
-            {(id) => (
-              <>
-                <input id={id} list={`${id}-list`} maxLength={80} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} required />
-                <datalist id={`${id}-list`}>
-                  {REASONS.map((r) => (
-                    <option key={r} value={r} />
-                  ))}
-                </datalist>
-              </>
-            )}
-          </Field>
           <ErrorLine error={error} />
         </div>
         <div className="full modal-actions">

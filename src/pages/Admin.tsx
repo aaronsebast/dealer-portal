@@ -6,6 +6,7 @@ import type { Portal } from '../portal.ts'
 import type { ThemePref } from '../theme.ts'
 import { BrandCard } from './Control.tsx'
 import { AccessCard } from './DealerControl.tsx'
+import { Locked } from '../ui/kit.tsx'
 import { getLang, LANGS, t, useLang } from '../i18n.ts'
 import { Icon } from '../ui/icons.tsx'
 import { ago, Avatar, Button, Card, copyText, dateText, Empty, Field, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
@@ -511,147 +512,115 @@ export function People({ view, act, now }: { view: StaffView; act: Act; now: num
 
 // Lucky points
 
-export const REASONS = ['Extra shift', 'Covered a break at short notice', 'Took an emergency table', 'Stayed late to cover a table', 'Swapped shifts to help the schedule']
-
 export function LuckyAdmin({ view, act, month }: { view: StaffView; act: Act; month: string }) {
   const { run, busy, error } = useRun(act)
-  const dealers = view.people.filter((p) => p.role === 'dealer' && p.active).sort((a, b) => a.name.localeCompare(b.name))
+  const per = view.settings.luckyPerMistake
   const today = new Date().toLocaleDateString('en-CA')
-  const [form, setForm] = useState({ dealerId: '', points: '24', reason: REASONS[0]!, other: '', date: today })
-  const [source, setSource] = useState<'all' | 'sheet' | 'portal'>('all')
+  const [form, setForm] = useState({ dealerId: '', points: '24', date: today })
+  const [find, setFind] = useState('')
   const [remove, setRemove] = useState<string | null>(null)
-  const nameOf = (id: string) => view.people.find((p) => p.id === id)?.name ?? id
-  const entries = view.profiles
-    .flatMap((p) => p.lucky)
-    .filter((e) => e.date.startsWith(month) && (source === 'all' || e.source === source))
-    .sort((a, b) => b.date.localeCompare(a.date))
-  const leaders = view.profiles
-    .map((p) => ({ p, s: luckyFor(p.lucky, month, view.settings.luckyPerMistake) }))
-    .filter((x) => x.s.points > 0)
-    .sort((a, b) => b.s.points - a.s.points)
-    .slice(0, 6)
+  const rows = view.profiles
+    .filter((p) => p.person.active && `${p.person.name} ${p.person.id}`.toLowerCase().includes(find.trim().toLowerCase()))
+    .map((p) => ({ p: p.person, s: luckyFor(p.lucky, month, per), r: p.results.find((x) => x.month === month) }))
+    .sort((a, b) => b.s.points - a.s.points || a.p.name.localeCompare(b.p.name))
+  const own = view.readOnly ? [] : view.profiles.flatMap((p) => p.lucky.filter((e) => e.source === 'portal' && e.date.startsWith(month)).map((e) => ({ ...e, name: p.person.name })))
   return (
-    <div className="page-grid">
-      <Card title={t('Give lucky points')} className="wide">
-        <form
-          className="form-grid"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const reason = form.reason === 'Other' ? form.other : form.reason
-            const ok = await run({ type: 'lucky.add', dealerId: form.dealerId, points: Number(form.points), reason, date: form.date }, t('Lucky points added'))
-            if (ok) setForm((f) => ({ ...f, dealerId: '', other: '' }))
-          }}
-        >
-          <Field label={t('Dealer')}>
-            {(id) => (
-              <select id={id} value={form.dealerId} onChange={(e) => setForm({ ...form, dealerId: e.target.value })} required>
-                <option value="">{t('Choose a dealer')}</option>
-                {dealers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.id})
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field label={t('Points')} hint={t('Use a minus to take points away.')}>
-            {(id) => <input id={id} type="number" inputMode="numeric" min={-240} max={240} step={1} value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} required />}
-          </Field>
-          <Field label={t('Reason')}>
-            {(id) => (
-              <select id={id} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })}>
-                {[...REASONS, 'Other'].map((r) => (
-                  <option key={r} value={r}>
-                    {t(r)}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <Field label={t('Date')}>{(id) => <input id={id} type="date" max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />}</Field>
-          {form.reason === 'Other' && (
-            <div className="full">
-              <Field label={t('Describe the reason')}>{(id) => <input id={id} value={form.other} onChange={(e) => setForm({ ...form, other: e.target.value })} required maxLength={80} />}</Field>
+    <div className="stack-page">
+      {view.readOnly ? (
+        <Locked text={t('Lucky points come from the Google Sheet. Adding them here is built in and switched off for now.')} />
+      ) : (
+        <Card title={t('Give lucky points')}>
+          <form
+            className="form-grid"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (await run({ type: 'lucky.add', dealerId: form.dealerId, points: Number(form.points), date: form.date }, t('Lucky points added'))) setForm((f) => ({ ...f, dealerId: '' }))
+            }}
+          >
+            <Field label={t('Dealer')}>
+              {(id) => (
+                <select id={id} value={form.dealerId} onChange={(e) => setForm({ ...form, dealerId: e.target.value })} required>
+                  <option value="">{t('Choose a dealer')}</option>
+                  {view.people.filter((p) => p.role === 'dealer' && p.active).sort((a, b) => a.name.localeCompare(b.name)).map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.id})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label={t('Points')} hint={t('Use a minus to take points away.')}>
+              {(id) => <input id={id} type="number" inputMode="numeric" min={-240} max={240} step={1} value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} required />}
+            </Field>
+            <Field label={t('Date')}>{(id) => <input id={id} type="date" max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />}</Field>
+            <div className="full form-actions">
+              <ErrorLine error={error} />
+              <Button type="submit" icon="clover" busy={busy}>
+                {t('Add points')}
+              </Button>
             </div>
+          </form>
+          {own.length > 0 && (
+            <ul className="plain-list">
+              {own.map((e) => (
+                <li key={e.id}>
+                  {dateText(e.date)}, {e.name}: <b>{e.points}</b>{' '}
+                  <button className="link" onClick={() => setRemove(e.id)}>
+                    {t('Remove')}
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-          <div className="full">
-            <ErrorLine error={error} />
-          </div>
-          <div className="full form-actions">
-            <p className="muted small">{t('Pit bosses and Scheduling can also add points in the Lucky points tab of the sync sheet.')}</p>
-            <Button type="submit" icon="clover" busy={busy}>
-              {t('Add points')}
-            </Button>
-          </div>
-        </form>
-      </Card>
-      <Card title={t('Most points in {month}', { month: monthName(month, false, getLang()) })} className="side">
-        {leaders.length ? (
-          <ol className="leaders">
-            {leaders.map(({ p, s }) => (
-              <li key={p.person.id}>
-                <Avatar name={p.person.name} size={30} />
-                <span>{p.person.name}</span>
-                <b>{s.points}</b>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="muted">{t('No lucky points yet this month.')}</p>
-        )}
-      </Card>
+        </Card>
+      )}
       <Card
-        title={t('All entries for {month}', { month: monthName(month, false, getLang()) })}
-        className="span-all"
-        action={<Segmented label={t('Source')} value={source} onChange={setSource} options={[{ value: 'all', label: t('All') }, { value: 'sheet', label: t('From sheet') }, { value: 'portal', label: t('From portal') }]} />}
+        title={t('Lucky points in {month}', { month: monthName(month, false, getLang()) })}
+        action={
+          <label className="search">
+            <Icon name="search" size={16} />
+            <span className="sr-only">{t('Find a dealer')}</span>
+            <input type="search" placeholder={t('Find a dealer')} value={find} onChange={(e) => setFind(e.target.value)} />
+          </label>
+        }
       >
-        {entries.length ? (
-          <div className="scroll">
-            <table className="data">
-              <thead>
-                <tr>
-                  <th className="left">{t('Date')}</th>
-                  <th className="left name">{t('Dealer')}</th>
-                  <th>{t('Points')}</th>
-                  <th className="left">{t('Reason')}</th>
-                  <th className="left">{t('Added by')}</th>
-                  <th className="left">{t('Source')}</th>
-                  <th>
-                    <span className="sr-only">{t('Remove')}</span>
+        <div className="scroll">
+          <table className="data">
+            <thead>
+              <tr>
+                <th className="left name">{t('Dealer')}</th>
+                <th>{t('Lucky points')}</th>
+                <th>{t('Mistakes')}</th>
+                <th>{t('Cleared')}</th>
+                <th>{t('Total mistakes')}</th>
+                <th>{t('Points to the next')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ p, s, r }) => (
+                <tr key={p.id}>
+                  <th scope="row" className="left name">
+                    <a className="person" href={`#dealer-${p.id}`}>
+                      <span>
+                        <b>{p.name}</b>
+                        <small>{p.id}</small>
+                      </span>
+                    </a>
                   </th>
+                  <td>
+                    <b>{s.points}</b>
+                  </td>
+                  <td>{r?.mistakes ?? '–'}</td>
+                  <td>{s.cleared}</td>
+                  <td>
+                    <b>{r?.totalMistakes ?? '–'}</b>
+                  </td>
+                  <td>{s.toNext}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {entries.map((e) => (
-                  <tr key={e.id}>
-                    <td className="left">{dateText(e.date)}</td>
-                    <th scope="row" className="left name">
-                      {nameOf(e.dealerId)}
-                    </th>
-                    <td className={e.points < 0 ? 'off' : ''}>
-                      <b>
-                        {e.points > 0 ? '+' : ''}
-                        {e.points}
-                      </b>
-                    </td>
-                    <td className="left">{e.reason}</td>
-                    <td className="left">{e.by}</td>
-                    <td className="left">{e.source === 'sheet' ? <Pill>{t('Sheet')}</Pill> : <Pill tone="brass">{t('Portal')}</Pill>}</td>
-                    <td>
-                      {e.source === 'portal' && (
-                        <button className="icon-btn" onClick={() => setRemove(e.id)} aria-label={t('Remove entry')}>
-                          <Icon name="trash" size={16} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty icon="clover" title={t('No entries for this month')} />
-        )}
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Card>
       {remove && <Confirm title={t('Remove these points?')} text={t('The dealer’s total for the month goes down straight away.')} action={t('Remove')} danger onYes={() => run({ type: 'lucky.remove', id: remove }, t('Entry removed'))} onClose={() => setRemove(null)} />}
     </div>
@@ -681,20 +650,21 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
           className="form-grid"
           onSubmit={async (e) => {
             e.preventDefault()
-            await run({ type: 'settings.update', settings: settings() }, t('Saved. Everyone sees the new rules now.'))
+            await run({ type: 'settings.update', settings: settings() }, view.readOnly ? t('Saved') : t('Saved. Everyone sees the new rules now.'))
           }}
         >
+          {view.readOnly && <div className="full"><Locked text={t('Targets are read from the line above the columns in the Results tab. Change them there and they change here.')} /></div>}
           <Field label={t('Blackjack POD target')} hint={t('A dealer is on target below this.')}>
-            {(id) => <input id={id} type="number" step="0.01" min="0.01" inputMode="decimal" value={form.bjPod} onChange={(e) => setForm({ ...form, bjPod: e.target.value })} required />}
+            {(id) => <input id={id} type="number" step="0.01" min="0.01" inputMode="decimal" value={form.bjPod} onChange={(e) => setForm({ ...form, bjPod: e.target.value })} disabled={view.readOnly} required />}
           </Field>
           <Field label={t('Baccarat POD target')} hint={t('A dealer is on target below this.')}>
-            {(id) => <input id={id} type="number" step="0.1" min="0.1" inputMode="decimal" value={form.baPod} onChange={(e) => setForm({ ...form, baPod: e.target.value })} required />}
+            {(id) => <input id={id} type="number" step="0.1" min="0.1" inputMode="decimal" value={form.baPod} onChange={(e) => setForm({ ...form, baPod: e.target.value })} disabled={view.readOnly} required />}
           </Field>
           <Field label={t('Wheel accuracy target, %')} hint={t('A dealer is on target above this.')}>
-            {(id) => <input id={id} type="number" step="0.1" min="0.1" max="99.9" inputMode="decimal" value={form.wheel} onChange={(e) => setForm({ ...form, wheel: e.target.value })} required />}
+            {(id) => <input id={id} type="number" step="0.1" min="0.1" max="99.9" inputMode="decimal" value={form.wheel} onChange={(e) => setForm({ ...form, wheel: e.target.value })} disabled={view.readOnly} required />}
           </Field>
           <Field label={t('Lucky points per mistake')} hint={t('This many points clear one mistake.')}>
-            {(id) => <input id={id} type="number" step="1" min="1" max="1000" inputMode="numeric" value={form.per} onChange={(e) => setForm({ ...form, per: e.target.value })} required />}
+            {(id) => <input id={id} type="number" step="1" min="1" max="1000" inputMode="numeric" value={form.per} onChange={(e) => setForm({ ...form, per: e.target.value })} disabled={view.readOnly} required />}
           </Field>
           <div className="full">
             <Field label={t('Column with every mistake')} hint={t('Which column of the Results tab counts every mistake, before lucky points take any away.')}>
@@ -708,16 +678,16 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
             <ErrorLine error={error} />
           </div>
           <div className="full form-actions">
-            <p className="muted small">{t('Changes apply instantly for every signed-in person and are kept in the activity log.')}</p>
+            <p className="muted small">{view.readOnly ? t('The column setting can still be changed, because it only decides what is read.') : t('Changes apply instantly for every signed-in person and are kept in the activity log.')}</p>
             <Button type="submit" busy={busy}>
-              {t('Save rules')}
+              {view.readOnly ? t('Save') : t('Save rules')}
             </Button>
           </div>
         </form>
       </Card>
       <div className="side stack-side">
       {view.access && <AccessCard access={view.access} act={act} />}
-      <BrandCard view={view} act={act} name={t('Company logo')} />
+      {!view.brandLogo && <BrandCard act={act} />}
       <Card title={t('Where numbers come from')}>
         <ul className="plain-list">
           <li>{t('The final score, PODs, wheel accuracy, hours and mistakes come from the Results tab of each dealer’s sheet.')}</li>

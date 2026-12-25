@@ -61,7 +61,7 @@ export function MonthCell({ month }: { month: MonthKey }) {
   const m = monthLeft(studioNow())
   const open = m.key === month
   return (
-    <Cell className="cell-month" label={open ? t('Time left in {month}', { month: monthText(month) }) : monthText(month)} foot={open ? t('New month starts on the 1st') : t('Closed month')}>
+    <Cell className="cell-month" label={open ? t('Time left this month') : monthText(month)} foot={open ? t('New month starts on the 1st') : t('Closed month')}>
       <span className="cell-big">{open ? t('{d} d {h} h {m} min', { d: m.days, h: m.hours, m: m.minutes }) : t('Final')}</span>
       <span className="cell-progress" aria-hidden="true">
         <i style={{ transform: `scaleX(${open ? m.share : 1})` }} />
@@ -103,11 +103,14 @@ export function ScoreCells({ profile, month, months, boards, ranked = true }: { 
   )
 }
 
-/* ── The board: every stat in its own column ────────────── */
+/* ── The grid: laid out like the dealer's own Results tab ─ */
 
 type Col = ResultKey | 'lucky'
-const COLS: Col[] = ['bjPod', 'baPod', 'wheel', 'mistakes', 'lucky', 'totalMistakes', 'evaluation', 'hours']
-const PAGE: Partial<Record<Col, string>> = { bjPod: 'stat-bjPod', baPod: 'stat-baPod', wheel: 'stat-wheel', mistakes: 'stat-mistakes', totalMistakes: 'stat-mistakes', lucky: 'lucky', evaluation: 'evaluations' }
+/** The order of the columns in the Google Sheet, with lucky points between the two mistake counts they connect. */
+const COLS: Col[] = ['mistakes', 'lucky', 'totalMistakes', 'hours', 'evaluation', 'bjPod', 'wheel', 'baPod', 'finalScore']
+/** On a phone the coloured ones come first. */
+const BOXES: Col[] = ['bjPod', 'baPod', 'wheel', 'evaluation', 'mistakes', 'lucky', 'totalMistakes', 'hours']
+const PAGE: Partial<Record<Col, string>> = { bjPod: 'stat-bjPod', baPod: 'stat-baPod', wheel: 'stat-wheel', mistakes: 'stat-mistakes', totalMistakes: 'stat-mistakes', lucky: 'lucky', evaluation: 'evaluations', finalScore: 'stat-finalScore' }
 
 function Live({ value, format }: { value: number | null; format: (n: number) => string }) {
   const flash = useFlash(value)
@@ -115,12 +118,13 @@ function Live({ value, format }: { value: number | null; format: (n: number) => 
 }
 
 /**
- * Everything about the month in one look. On a wide screen each stat is a column and each
- * month a row; on a phone it turns on its side so nothing has to be scrolled sideways.
+ * The month in one look. Every stat has its own cell, green when it is on target and red when it is
+ * not. The wide version keeps the rows and columns of the Results tab; a phone gets large boxes.
  */
 export function StatBoard({ profile, month, months, boards, settings, hidden = [], links = true }: { profile: Profile; month: MonthKey; months: MonthKey[]; boards: Record<MonthKey, Board>; settings: Settings; hidden?: PageKey[]; links?: boolean }) {
   const off = (k: PageKey) => hidden.includes(k)
-  const cols = COLS.filter((c) => !(c === 'lucky' && off('lucky')) && !(c === 'evaluation' && off('evaluations')))
+  const on = (c: Col) => !(c === 'lucky' && off('lucky')) && !(c === 'evaluation' && off('evaluations'))
+  const cols = COLS.filter(on)
   const at = months.indexOf(month)
   const earlier = months.slice(at + 1, at + 3)
   const lucky = (m: MonthKey) => luckyFor(profile.lucky, m, settings.luckyPerMistake)
@@ -130,22 +134,19 @@ export function StatBoard({ profile, month, months, boards, settings, hidden = [
   const name = (c: Col) => (c === 'lucky' ? t('Lucky points') : STAT[c]!())
   const top = (c: Col) => (off('ranking') || c === 'lucky' || c === 'evaluation' || c === 'hours' ? null : (boards[month]?.topAverage[c as keyof PublicStats] ?? null))
   const l = lucky(month)
-  const status = (c: Col): { tone: string; text: string } | null => {
-    const v = value(c, month)
-    if (c !== 'lucky' && isTarget(c)) {
-      const ok = onTarget(c, v, settings)
-      return ok === null ? null : ok ? { tone: 'good', text: t('On target') } : { tone: 'bad', text: t('Off target') }
-    }
-    if (c === 'totalMistakes' && !off('lucky') && l.cleared) return { tone: '', text: `${value('mistakes', month) ?? '–'} − ${l.cleared} ${t('cleared')}` }
-    if (c === 'lucky') return { tone: '', text: t('{n} to the next', { n: l.toNext }) }
-    return null
-  }
-  const target = (c: Col) => (c !== 'lucky' && isTarget(c) ? targetLabel(c, settings) : '–')
-  const head = (c: Col) => (links && PAGE[c] ? <a href={`#${PAGE[c]}`}>{name(c)}</a> : name(c))
   const tone = (c: Col, m: MonthKey) => {
     const ok = c === 'lucky' ? null : onTarget(c, value(c, m), settings)
     return ok === null ? '' : ok ? 'good' : 'bad'
   }
+  const target = (c: Col) => (c !== 'lucky' && isTarget(c) ? targetLabel(c, settings) : '')
+  const note = (c: Col) => {
+    const s = tone(c, month)
+    if (s) return s === 'good' ? t('On target') : t('Off target')
+    if (c === 'totalMistakes' && !off('lucky') && l.cleared) return `${value('mistakes', month) ?? '–'} − ${l.cleared} ${t('cleared')}`
+    if (c === 'lucky') return t('{n} to the next', { n: l.toNext })
+    return ''
+  }
+  const head = (c: Col) => (links && PAGE[c] ? <a href={`#${PAGE[c]}`}>{name(c)}</a> : name(c))
   const change = (c: Col) => {
     const a = value(c, month)
     const b = earlier[0] ? value(c, earlier[0]) : null
@@ -153,101 +154,88 @@ export function StatBoard({ profile, month, months, boards, settings, hidden = [
     return <Delta value={a !== null && b !== null ? (a - b) * (c === 'wheel' ? 100 : 1) : null} digits={whole ? 0 : c === 'wheel' || c === 'hours' || c === 'evaluation' ? 1 : 2} better={c === 'hours' ? 'none' : c === 'lucky' ? 'higher' : (METRICS[c].better ?? 'higher')} suffix={c === 'wheel' ? '%' : ''} />
   }
   return (
-    <section className="board span-all" aria-label={t('All stats for {month}', { month: monthText(month) })}>
-      <table className="board-wide">
-        <thead>
-          <tr>
-            <th scope="col">{t('Stat')}</th>
-            {cols.map((c) => (
-              <th key={c} scope="col" className={tone(c, month)}>
-                {head(c)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          <tr className="board-now">
-            <th scope="row">{monthText(month)}</th>
-            {cols.map((c) => (
-              <td key={c} className={tone(c, month)}>
+    <div className="stat-board span-all">
+      <ul className="boxes" aria-label={t('All stats for {month}', { month: monthText(month) })}>
+        {BOXES.filter(on).map((c) => {
+          const body = (
+            <>
+              <span className="box-name">{name(c)}</span>
+              <b>
                 <Live value={value(c, month)} format={format(c)} />
-              </td>
-            ))}
-          </tr>
-          <tr>
-            <th scope="row">{t('Status')}</th>
-            {cols.map((c) => {
-              const s = status(c)
-              return (
-                <td key={c}>
-                  {s ? <span className={`state ${s.tone}`}>{s.text}</span> : '–'}
-                </td>
-              )
-            })}
-          </tr>
-          <tr>
-            <th scope="row">{t('Target')}</th>
-            {cols.map((c) => (
-              <td key={c}>{target(c)}</td>
-            ))}
-          </tr>
-          {earlier[0] && (
-            <tr>
-              <th scope="row">{t('Change')}</th>
-              {cols.map((c) => (
-                <td key={c}>{change(c)}</td>
-              ))}
-            </tr>
-          )}
-          {earlier.map((m) => (
-            <tr key={m} className="board-old">
-              <th scope="row">{monthText(m)}</th>
-              {cols.map((c) => (
-                <td key={c} className={tone(c, m) === 'bad' ? 'bad' : ''}>
-                  {text(c, value(c, m))}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {!off('ranking') && (
-            <tr className="board-old">
-              <th scope="row">{t('Top 10 average')}</th>
-              {cols.map((c) => (
-                <td key={c}>{text(c, top(c) === null ? null : c === 'mistakes' || c === 'totalMistakes' ? Math.round(top(c)! * 10) / 10 : top(c))}</td>
-              ))}
-            </tr>
-          )}
-        </tbody>
-      </table>
-      <table className="board-tall">
-        <thead>
-          <tr>
-            <th scope="col">{t('Stat')}</th>
-            <th scope="col">{t('Now')}</th>
-            <th scope="col">{t('Target')}</th>
-            <th scope="col">{earlier[0] ? monthText(earlier[0], true) : ''}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {cols.map((c) => {
-            const s = status(c)
-            return (
-              <tr key={c} className={tone(c, month)}>
-                <th scope="row">
-                  {head(c)}
-                  {s && <small className={`state ${s.tone}`}>{s.text}</small>}
-                </th>
-                <td className={`now ${tone(c, month)}`}>
-                  <Live value={value(c, month)} format={format(c)} />
-                </td>
-                <td>{target(c)}</td>
-                <td>{earlier[0] ? text(c, value(c, earlier[0])) : '–'}</td>
+              </b>
+              <span className="box-note">
+                {note(c)}
+                {target(c) && ` (${target(c)})`}
+              </span>
+            </>
+          )
+          return (
+            <li key={c} className={tone(c, month)}>
+              {links && PAGE[c] ? <a href={`#${PAGE[c]}`}>{body}</a> : <div>{body}</div>}
+            </li>
+          )
+        })}
+      </ul>
+      <section className="board results" aria-label={t('Results, month by month')}>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr className="targets">
+                <th scope="row">{t('Targets')}</th>
+                {cols.map((c) => (
+                  <td key={c}>{target(c)}</td>
+                ))}
               </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </section>
+              <tr>
+                <th scope="col">{t('Month')}</th>
+                {cols.map((c) => (
+                  <th key={c} scope="col">
+                    {head(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="now">
+                <th scope="row">{monthText(month)}</th>
+                {cols.map((c) => (
+                  <td key={c} className={tone(c, month)}>
+                    <Live value={value(c, month)} format={format(c)} />
+                    <small>{note(c)}</small>
+                  </td>
+                ))}
+              </tr>
+              {earlier.map((m) => (
+                <tr key={m}>
+                  <th scope="row">{monthText(m)}</th>
+                  {cols.map((c) => (
+                    <td key={c} className={tone(c, m)}>
+                      {text(c, value(c, m))}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {earlier[0] && (
+                <tr className="quiet">
+                  <th scope="row">{t('Change')}</th>
+                  {cols.map((c) => (
+                    <td key={c}>{change(c)}</td>
+                  ))}
+                </tr>
+              )}
+              {!off('ranking') && (
+                <tr className="quiet">
+                  <th scope="row">{t('Top 10 average')}</th>
+                  {cols.map((c) => (
+                    <td key={c}>{top(c) === null ? '' : text(c, c === 'mistakes' || c === 'totalMistakes' ? Math.round(top(c)! * 10) / 10 : top(c))}</td>
+                  ))}
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -275,7 +263,7 @@ export function TeamBoard({ rows, view }: { rows: TeamRow[]; view: StaffView | D
   return (
     <section className="board teams span-all" aria-label={t('Teams side by side')}>
       <div className="scroll">
-        <table className="board-wide always">
+        <table>
           <thead>
             <tr>
               <th scope="col">{t('Team')}</th>

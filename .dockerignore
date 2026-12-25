@@ -6,5 +6,7 @@ dist-preview
 portal-data.json*
 google-key*.json
 images
+backups
+brand
 brand-logo-*
 tests

@@ -54,7 +54,8 @@ function ManagerStrip({ row, month, now, label }: { row: TeamRow; month: MonthKe
 
 type SortKey = ResultKey | 'name' | 'lucky' | 'rank'
 
-function DealerTable({ view, profiles, month, showTeam, act }: { view: StaffView; profiles: Profile[]; month: MonthKey; showTeam?: boolean; act?: Portal['act'] }) {
+function DealerTable({ view, profiles, month, showTeam, act: given }: { view: StaffView; profiles: Profile[]; month: MonthKey; showTeam?: boolean; act?: Portal['act'] }) {
+  const act = view.readOnly ? undefined : given
   const [edit, setEdit] = useState<string | null>(null)
   const editing = edit ? view.profiles.find((p) => p.person.id === edit) : null
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'finalScore', desc: true })
@@ -227,7 +228,7 @@ export function StudioOverview({ view, month, now }: { view: StaffView; month: M
     alerts > 0 && { href: '#agents', icon: 'agent' as const, text: t('Messages from LSK'), n: alerts, tone: 'bad' },
     failing > 0 && { href: '#sync', icon: 'sync' as const, text: t('Sheets that need a fix'), n: failing, tone: 'bad' },
     unlinked > 0 && { href: '#sync', icon: 'plus' as const, text: t('Dealers with no sheet linked'), n: unlinked, tone: 'warn' },
-    unread > 0 && { href: '#notices', icon: 'megaphone' as const, text: t('Have not read the urgent notice'), n: unread, tone: 'warn' },
+    !view.readOnly && unread > 0 && { href: '#notices', icon: 'megaphone' as const, text: t('Have not read the urgent notice'), n: unread, tone: 'warn' },
   ].filter((x) => !!x)
   const oldest = [...view.months].reverse()
   return (

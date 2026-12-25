@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionError, applyAction, type Action } from '../shared/actions.ts'
-import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoTick } from '../shared/demo.ts'
+import { DEMO_LOGINS, DEMO_PASSWORD, demoData, demoSheet, demoTick } from '../shared/demo.ts'
 import { setServerClock } from './clock.ts'
-import type { Data, DealerView, FoundSheet, LockedView, ReaderStatus, Role, View } from '../shared/types.ts'
-import { viewFor } from '../shared/views.ts'
+import type { Data, DealerView, FoundSheet, LockedView, Mirror, ReaderStatus, Role, StaffView, View } from '../shared/types.ts'
+import { mirrorOf } from '../shared/mirror.ts'
+import { hiddenFor, viewFor } from '../shared/views.ts'
 
 export type Status = 'loading' | 'signed-out' | 'live' | 'reconnecting'
 
@@ -19,8 +20,8 @@ export interface Portal {
   status: Status
   view: View | LockedView | null
   config: PortalConfig
-  /** Demo page only: puts a logo in this browser without signing in as an admin. */
-  demoLogo?: (logo: string | null) => void
+  /** Demo page only: adds the company logo in this browser. It is locked afterwards. */
+  demoLogo?: (logo: string) => void
   signIn: (id: string, password: string) => Promise<string | null>
   signInDemo: (role: Role) => Promise<string | null>
   signOut: () => void
@@ -28,6 +29,8 @@ export interface Portal {
   changePassword: (current: string, next: string) => Promise<string | null>
   /** A dealer's portal exactly as that dealer sees it. Managers only. */
   viewAs: (dealerId: string) => Promise<{ view?: DealerView; error?: string }>
+  /** A dealer's whole Google Sheet as it was last read. */
+  mirror: (dealerId: string) => Promise<{ sheet?: Mirror; error?: string }>
   sheets: {
     /** Reads one dealer's sheet, or all of them, right now. */
     read: (dealerId?: string) => Promise<{ error?: string }>
@@ -83,8 +86,13 @@ function useServerPortal(): Portal {
     })
     // Sent when a look at Google found nothing new, so "synced" stays true to the second.
     stream.addEventListener('beat', (e) => {
-      const b = JSON.parse((e as MessageEvent<string>).data) as { at: number | null; reader?: ReaderStatus }
-      setView((v) => (v && 'syncedAt' in v ? ({ ...v, syncedAt: b.at, ...(b.reader ? { reader: b.reader } : {}) } as View) : v))
+      const b = JSON.parse((e as MessageEvent<string>).data) as { at: number | null; reader?: ReaderStatus; read?: Record<string, number | null>; agents?: StaffView['agents'] }
+      setView((v) => {
+        if (!v || !('syncedAt' in v)) return v
+        const next = { ...v, syncedAt: b.at, ...(b.reader ? { reader: b.reader } : {}), ...(b.agents ? { agents: b.agents } : {}) } as StaffView
+        if (b.read && next.sync) next.sync = { ...next.sync, sheets: Object.fromEntries(Object.entries(next.sync.sheets).map(([k, x]) => [k, { ...x, at: b.read![k] ?? x.at }])) }
+        return next as View
+      })
     })
     stream.addEventListener('signed-out', signedOut)
     stream.onerror = () => {
@@ -136,6 +144,15 @@ function useServerPortal(): Portal {
         const res = await fetch(`/api/view/${encodeURIComponent(id)}`)
         const data = (await res.json()) as DealerView & { error?: string }
         return res.ok ? { view: data } : { error: data.error ?? OFFLINE }
+      } catch {
+        return { error: OFFLINE }
+      }
+    },
+    async mirror(id) {
+      try {
+        const res = await fetch(`/api/sheet/${encodeURIComponent(id)}`)
+        const data = (await res.json()) as Mirror & { error?: string }
+        return res.ok ? { sheet: data } : { error: data.error ?? OFFLINE }
       } catch {
         return { error: OFFLINE }
       }
@@ -210,7 +227,7 @@ function usePreviewPortal(): Portal {
     if (!me) return null
     const accounts = Object.fromEntries(data.people.map((p) => [p.id, { mustChange: false, lastLogin: DEMO_LOGINS.some((l) => l.id === p.id) ? Date.now() - 864e5 : null }]))
     const v = viewFor(data, me, { mustChange: false, lastLogin: null }, accounts)
-    if (v && v.role === 'om' && 'people' in v) v.reader = { mode: 'demo', email: 'portal-reader@example.com', every: 10, lastLook: data.sync.lastAt, reading: 0, seen: Object.keys(data.sync.sheets).length + 2, error: null }
+    if (v && v.role === 'om' && 'people' in v) v.reader = { mode: 'demo', email: 'portal-reader@example.com', every: 5, oldest: Math.min(...Object.values(data.sync.sheets).map((s) => s.at ?? Date.now())), lastLook: data.sync.lastAt, reading: 0, seen: Object.keys(data.sync.sheets).length + 2, error: null }
     return v
   }, [data, me])
   const dataRef = useRef(data)
@@ -223,7 +240,7 @@ function usePreviewPortal(): Portal {
     status: me ? 'live' : 'signed-out',
     view,
     config: { demo: true, brand: { ...DEFAULT_CONFIG.brand, logo: data.brand.logo }, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
-    demoLogo: (logo) => setData((d) => ({ ...d, brand: { logo } })),
+    demoLogo: (logo) => setData((d) => (d.brand.logo ? d : { ...d, brand: { logo } })),
     async signIn(id, password) {
       const login = DEMO_LOGINS.find((l) => l.id === id.trim().toUpperCase())
       if (!login || password !== DEMO_PASSWORD) return 'That ID and password do not match.'
@@ -249,6 +266,13 @@ function usePreviewPortal(): Portal {
     async viewAs(id) {
       const v = viewFor(dataRef.current, id, { mustChange: false, lastLogin: null })
       return v && 'profile' in v ? { view: v } : { error: 'This account is turned off, so there is nothing to show.' }
+    },
+    async mirror(id) {
+      const d = dataRef.current
+      const who = d.people.find((p) => p.id === id && p.role === 'dealer')
+      const dealer = d.people.find((p) => p.id === me)?.role === 'dealer'
+      if (!who || (dealer && id !== me)) return { error: 'Not found' }
+      return { sheet: mirrorOf(demoSheet(d, id), who, d.sync.sheets[id]?.at ?? Date.now(), { dealer, evaluations: !dealer || !hiddenFor(d, id).includes('evaluations') }) }
     },
     // The demo has no server, so these answer with made-up sheets.
     sheets: {

@@ -5,10 +5,10 @@ import { AGENT_IDS, AGENT_INFO } from '../../shared/agents.ts'
 import { luckyFor, show } from '../../shared/metrics.ts'
 import type { AgentId, Alert, MonthKey, Profile, ResultKey, StaffView, View } from '../../shared/types.ts'
 import { ago, plural, dateText, month as monthText, STAT, STAT_SHORT, t, timeText } from '../i18n.ts'
-import { LogoButton, LogoPlate } from '../ui/Brand.tsx'
+import { LogoButton } from '../ui/Brand.tsx'
 import { Notices } from '../ui/blocks.tsx'
 import { Icon, type IconName } from '../ui/icons.tsx'
-import { Button, Card, Empty, Field, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
+import { Button, Card, Empty, Field, Locked, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
 
 type Act = (a: Action) => Promise<{ error?: string; password?: string }>
 
@@ -48,7 +48,7 @@ export function NoticesPage({ view, act, now }: { view: View; act: Act; now: num
   const { run, busy, error } = useRun(act)
   const om = view.me.role === 'om'
   const staff = view.role !== 'dealer'
-  const canPost = om || (view.me.role === 'tm' && !!view.me.teamId)
+  const canPost = !view.readOnly && (om || (view.me.role === 'tm' && !!view.me.teamId))
   const people = staff ? (view as StaffView).people : []
   const [form, setForm] = useState({ title: '', body: '', urgent: false, pinned: false, audience: (om ? 'all' : 'team') as Audience, team: om ? (view.teams[0]?.id ?? '') : (view.me.teamId ?? ''), picked: [] as string[] })
   const [find, setFind] = useState('')
@@ -59,6 +59,7 @@ export function NoticesPage({ view, act, now }: { view: View; act: Act; now: num
   const read = (id: string) => act({ type: 'notice.read', id })
   return (
     <div className="page-grid">
+      {staff && view.readOnly && <div className="span-all"><Locked text={t('Sending notices is built in and switched off for now, while the portal only reads the Google Sheets.')} /></div>}
       <Card title={t('Notice board')} className={canPost ? 'col-main' : 'span-all'}>
         <Notices
           notices={view.announcements}
@@ -68,7 +69,7 @@ export function NoticesPage({ view, act, now }: { view: View; act: Act; now: num
           onRead={view.role === 'dealer' ? read : undefined}
           people={staff ? people : undefined}
           onDelete={setRemove}
-          canDelete={(n) => om || n.byId === view.me.id}
+          canDelete={(n) => !view.readOnly && (om || n.byId === view.me.id)}
         />
       </Card>
       {canPost && (
@@ -228,7 +229,7 @@ export function AgentsPage({ view, act, now }: { view: StaffView; act: Act; now:
         <div>
           <p className="hero-label">{t('LSK supervisor')}</p>
           <h2>{open.length ? plural(open.length, { en: ['{n} open message', '{n} open messages'], lv: ['{n} atvērts ziņojums', '{n} atvērti ziņojumi'], ru: ['{n} открытое сообщение', '{n} открытых сообщения', '{n} открытых сообщений'] }) : t('Everything checks out')}</h2>
-          <p>{t('Each agent reads one thing from the sheets on every sync. LSK reads the sheets a second way, compares, watches for delays and keeps the ranking right.')}</p>
+          <p>{t('Each agent reads one thing from the sheets on every sync. LSK reads everything a second way, checks that no criterion or cell is missing, watches for delays and break-in attempts, and tells admins.')}</p>
           <small>
             {t('Last check {ago}', { ago: ago(lsk.lastRun, now) })}
             {lsk.note ? `. ${lsk.note}` : ''}
@@ -551,20 +552,15 @@ export function EditStatsModal({ view, profile, month, act, onClose }: { view: S
 
 /* ── Company logo ───────────────────────────────────────── */
 
-export function BrandCard({ view, act, name }: { view: StaffView; act: Act; name: string }) {
+/** Shown only while there is no logo. The first one is kept for good. */
+export function BrandCard({ act }: { act: Act }) {
   const { run, busy, error } = useRun(act)
   return (
     <Card title={t('Company logo')} className="brand-card">
-      <p className="muted small">{t('Shown in the sidebar, on the sign-in page and on the loading screen. Empty margins are cut off, and everything around the logo takes its background colour.')}</p>
-      <div className="brand-preview">{view.brandLogo ? <LogoPlate src={view.brandLogo} name={name} height={72} /> : <span className="muted">{t('No logo yet. The portal’s own mark is used.')}</span>}</div>
+      <p className="muted small">{t('It shows in the sidebar, on the sign-in page and on the loading screen. Choose carefully: once added, it is locked and nobody can change it.')}</p>
       <ErrorLine error={error} />
       <div className="row-actions">
-        <LogoButton has={!!view.brandLogo} busy={busy} onPick={(logo) => void run({ type: 'brand.logo', logo }, t('Logo saved. It shows everywhere now.'))} />
-        {view.brandLogo && (
-          <Button kind="ghost" icon="trash" onClick={() => run({ type: 'brand.logo', logo: null }, t('Logo removed'))}>
-            {t('Remove')}
-          </Button>
-        )}
+        <LogoButton busy={busy} onPick={(logo) => void run({ type: 'brand.logo', logo }, t('Logo added and locked'))} />
       </div>
     </Card>
   )

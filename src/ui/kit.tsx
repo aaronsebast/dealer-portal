@@ -253,3 +253,13 @@ export function SortHead<K extends string>({ k, label, sort, setSort, align = 'r
     </th>
   )
 }
+
+/** Says plainly that something is built in but switched off. */
+export function Locked({ text }: { text: string }) {
+  return (
+    <p className="locked">
+      <Icon name="lock" size={16} />
+      <span>{text}</span>
+    </p>
+  )
+}

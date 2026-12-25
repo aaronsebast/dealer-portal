@@ -31,7 +31,12 @@ export type MonthResult = { month: MonthKey } & Record<ResultKey, number | null>
 export interface EvalItem {
   name: string
   ok: boolean | null
+  /** What the team manager wrote beside the tick. */
   note: string
+  /** The Remarks column, such as WARNING. */
+  remark?: string
+  /** Marked red in the sheet, or a warning. */
+  flag?: boolean
 }
 
 export interface EvalSection {
@@ -54,6 +59,12 @@ export interface Evaluation {
   sections: EvalSection[]
   comment: string
   details: { label: string; value: string }[]
+  /** When the shift was evaluated: YYYY-MM-DD, and HH:MM when the sheet has a time. */
+  date?: string | null
+  time?: string | null
+  table?: string | null
+  /** More evaluations in the same tab, newest first. */
+  others?: Evaluation[]
   /** Photos the team manager put in the tab. Often none. */
   images: EvalImage[]
   /** Set when an operations manager changed it by hand. */
@@ -122,6 +133,8 @@ export interface ReaderStatus {
   /** Sheets shared with the reader. */
   seen: number
   error: string | null
+  /** When the sheet that has waited longest was last read from top to bottom. */
+  oldest?: number | null
 }
 
 /** What the portal finds in a sheet before anything is saved. */
@@ -188,6 +201,32 @@ export interface SheetStatus {
   /** Drive's "last modified" time, so unchanged sheets are skipped. */
   modified: number | null
   problems: string[]
+  /** How much was read: tabs and filled cells. */
+  tabs?: number
+  cells?: number
+  /** Targets written above the columns of the Results tab. */
+  targets?: Partial<Record<TargetKey, number>>
+}
+
+/** A dealer's Google Sheet as the portal last read it, ready to show as a grid. */
+export interface MirrorTab {
+  name: string
+  hidden: boolean
+  /** Text, or true/false for a tick box. */
+  rows: (string | boolean)[][]
+  /** Column letters and row numbers as in the sheet, so gaps show where something is hidden. */
+  cols: string[]
+  nums: number[]
+  /** [row, column, rows, columns] */
+  merges: [number, number, number, number][]
+  /** "row,column" of cells marked red. */
+  red: string[]
+}
+export interface Mirror {
+  dealerId: string
+  name: string
+  at: number
+  tabs: MirrorTab[]
 }
 
 export type AgentId = 'bjPod' | 'baPod' | 'wheel' | 'lucky' | 'finalScore' | 'evaluation' | 'lsk'
@@ -246,6 +285,8 @@ export interface Data {
   /** The company logo an admin uploaded: an address on the server, or a data URL in the demo. */
   brand: { logo: string | null }
   sample: boolean
+  /** Every number comes from the sheets and nobody can type one in. Editing stays built in for later. */
+  readOnly?: boolean
   updatedAt: number
 }
 
@@ -313,6 +354,7 @@ interface BaseView {
   updatedAt: number
   brandLogo: string | null
   sample: boolean
+  readOnly: boolean
 }
 
 export interface DealerView extends BaseView {

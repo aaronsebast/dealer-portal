@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test'
 import { createApp } from '../server/app.ts'
 import { makeGoogle, makePacer, SCOPE, serialToIso, toTab } from '../server/google.ts'
 import { photosFrom } from '../server/xlsx-photos.ts'
-import type { DealerView, FoundSheet, StaffView } from '../shared/types.ts'
+import type { DealerView, FoundSheet, Mirror, StaffView } from '../shared/types.ts'
 import { dealerSheet, evaluationTab, resultsTab, SHEET_A, SHEET_B, tab } from './fixtures.ts'
 import { fakeGoogle, KEY, workbook } from './fake-google.ts'
 
@@ -85,8 +85,9 @@ async function until<T>(cookie: string, fits: (v: T) => boolean, ms = 8000): Pro
 }
 
 before(async () => {
-  const portal = createApp({
+  const portal = await createApp({
     demo: false,
+    editing: true,
     sessionSecret: 's'.repeat(40),
     syncToken: '',
     dataFile: join(mkdtempSync(join(tmpdir(), 'portal-')), 'data.json'),
@@ -134,11 +135,32 @@ test('a linked sheet is read by itself, and later changes reach the open page', 
   assert.equal(live.feed.find((e) => e.metric === 'finalScore')?.to, 70.5)
 })
 
-test('a sheet that did not change is not opened again', async () => {
-  await new Promise((r) => setTimeout(r, 400))
+test('sheets are read again and again without rest, and a silent change is caught', async () => {
   const before = g.reads()
   await new Promise((r) => setTimeout(r, 700))
-  assert.equal(g.reads(), before)
+  assert.ok(g.reads() > before, 'the reader keeps going')
+  // A formula changed a number, and Google did not mark the sheet as changed.
+  const s = g.sheets.get(SHEET_A)!
+  const wait = until<DealerView>(ann, (v) => v.profile.results[0]?.finalScore === 70.75)
+  g.sheets.set(SHEET_A, { ...s, tabs: { ...s.tabs, Results: resultsTab('GP-50', 'Ann', [2, 2, 44, 90, 3.5, 0.93, 32, 70.75]) } })
+  await wait
+})
+
+test('the whole sheet can be opened as a grid, by its own dealer and by managers only', async () => {
+  const s = g.sheets.get(SHEET_A)!
+  g.sheets.set(SHEET_A, { ...s, modified: s.modified + 2000, tabs: { ...s.tabs, Extra: tab([['A new tab', 'with a new column']]), Secret: { ...tab([['For managers']]), hidden: true } } })
+  let mine: Mirror
+  do {
+    await new Promise((r) => setTimeout(r, 100))
+    mine = (await (await fetch(`${url}/api/sheet/GP-50`, { headers: { cookie: ann } })).json()) as Mirror
+  } while (!mine.tabs?.some((t) => t.name === 'Extra'))
+  assert.deepEqual(mine.tabs.map((t) => t.name), ['Results', 'December 2026', 'Extra'], 'hidden tabs stay with managers')
+  assert.ok(mine.tabs[1]!.rows.flat().includes(true))
+  assert.equal(mine.tabs[1]!.cols[0], 'C', 'empty columns are left out, and the letters stay true')
+  const all = (await (await fetch(`${url}/api/sheet/GP-50`, { headers: { cookie: admin } })).json()) as Mirror
+  assert.ok(all.tabs.some((t) => t.name === 'Secret'))
+  assert.equal((await fetch(`${url}/api/sheet/GP-50`)).status, 404)
+  assert.equal((await fetch(`${url}/api/sheet/OM-01`, { headers: { cookie: ann } })).status, 404)
 })
 
 test('photos arrive by themselves and stay when only numbers change', async () => {
