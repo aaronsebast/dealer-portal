@@ -87,7 +87,6 @@ function checkPerson(data: Data, p: Omit<Person, 'active'>, isNew: boolean) {
 }
 
 const activeManagers = (people: Person[]) => people.filter((p) => p.role === 'om' && p.active)
-const LOGO_DATA = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 export const READ_ONLY = 'The portal is read only. Change it in the Google Sheet and it shows here by itself.'
@@ -360,13 +359,9 @@ export function applyAction(data: Data, actor: Person, action: Action, ctx: Cont
       const ids = new Set(open.map((a) => a.id))
       return done({ ...data, alerts: data.alerts.map((a) => (ids.has(a.id) ? { ...a, resolved: true } : a)) }, `Closed ${open.length} message(s) from the LSK supervisor`)
     }
-    case 'brand.logo': {
-      const logo = action.logo
-      // The first logo is the final one: nobody can swap it or take it down from inside the portal.
-      if (data.brand.logo || logo === null) fail('The company logo is set and locked.')
-      if ( !(typeof logo === 'string' && (LOGO_DATA.test(logo) ? logo.length <= 2_000_000 : /^\/brand-logo\?v=[a-f0-9]{8,64}$/.test(logo)))) fail('Use a PNG, JPG or WebP picture under 1.5 MB.')
-      return done({ ...data, brand: { logo } }, 'Added the company logo, which is now locked')
-    }
+    case 'brand.logo':
+      // The Lucky Streak logo is part of the portal. Nobody can replace or remove it from inside.
+      return fail('The company logo is built in and cannot be changed.')
     case 'lsk.run': {
       const next = watch(data, ctx.now, ctx.id)
       const open = next.alerts.filter((a) => !a.resolved).length

@@ -5,7 +5,7 @@ import type { Portal } from '../portal.ts'
 import { t } from '../i18n.ts'
 import { studioCity } from '../clock.ts'
 import { Clock } from '../ui/board.tsx'
-import { LogoButton, Wordmark } from '../ui/Brand.tsx'
+import { Logo } from '../ui/Logo.tsx'
 import { LangSwitch } from '../ui/LangSwitch.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { Button, Field } from '../ui/kit.tsx'
@@ -16,11 +16,11 @@ const ROLES: { role: Role; tab: () => string; title: () => string; text: () => s
   { role: 'om', tab: () => t('Operations'), title: () => t('Operations managers'), text: () => t('People, rules, notices, agents and reports, all in one place.') },
 ]
 
-function Side({ portal }: { portal: Portal }) {
+function Side() {
   return (
     <aside className="auth-side">
       <div className="auth-logo">
-        <Wordmark name={portal.config.brand.name} sub={t(portal.config.brand.tagline)} logo={portal.config.brand.logo} />
+        <Logo motion="intro" />
       </div>
       <div className="auth-copy">
         <h1>{t('Your stats, rank and evaluations, always up to date.')}</h1>
@@ -46,7 +46,7 @@ export function Login({ portal }: { portal: Portal }) {
   const demo = portal.config.demo ? portal.config.logins.find((l) => l.role === role) : undefined
   return (
     <main className="auth">
-      <Side portal={portal} />
+      <Side />
       <section className="auth-main">
         <div className="auth-lang">
           <LangSwitch />
@@ -119,16 +119,7 @@ export function Login({ portal }: { portal: Portal }) {
               </button>
             </div>
           )}
-          {portal.demoLogo && !portal.config.brand.logo && (
-            <div className="demo-box">
-              <div>
-                <b>{t('Company logo')}</b>
-                <p>{t('Only this browser will show it, and it is locked once added.')}</p>
-              </div>
-              <LogoButton onPick={portal.demoLogo} />
-            </div>
-          )}
-          {portal.config.demo && <p className="auth-note">{t('Everyone in the demo is made up. It resets every hour.')}</p>}
+          {portal.config.demo && <p className="auth-note">{t('Everyone in the demo is made up and it resets every hour. It runs only in this browser, so never type your real password here.')}</p>}
         </div>
       </section>
     </main>
@@ -177,7 +168,7 @@ export function ChangePassword({ portal, name, forced, onDone }: { portal: Porta
   if (!forced) return form
   return (
     <main className="auth">
-      <Side portal={portal} />
+      <Side />
       <section className="auth-main">
         <div className="auth-card">
           <h2>{t('Choose your password')}</h2>

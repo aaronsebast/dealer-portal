@@ -16,6 +16,7 @@ import { useTheme } from './theme.ts'
 import { feedText } from './ui/blocks.tsx'
 import { Clock } from './ui/board.tsx'
 import { Loading, Wordmark } from './ui/Brand.tsx'
+import { Logo } from './ui/Logo.tsx'
 import { Icon, type IconName } from './ui/icons.tsx'
 import { LangSwitch } from './ui/LangSwitch.tsx'
 import { ago, Avatar, Empty, Toasts, useNow, useToast } from './ui/kit.tsx'
@@ -433,9 +434,9 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
         {t('Skip to content')}
       </a>
       <aside className="sidebar" aria-label={t('Main menu')}>
-        <div className={`side-top${view.brandLogo ? ' has-logo' : ''}`}>
+        <div className="side-top">
           <a href="#home" className="side-brand" aria-label={`${portal.config.brand.name}, ${t('Home')}`}>
-            <Wordmark name={portal.config.brand.name} logo={view.brandLogo} sub={view.role === 'dealer' ? (view.brandLogo ? t('Dealer portal') : t(portal.config.brand.tagline)) : view.role === 'tm' ? t('Manager portal') : t('Admin portal')} />
+            <Wordmark animate={route === 'home' ? 'intro' : 'idle'} key={route === 'home' ? 'home' : 'page'} sub={view.role === 'dealer' ? t('Dealer portal') : view.role === 'tm' ? t('Manager portal') : t('Admin portal')} />
           </a>
           <button className="icon-btn side-close" onClick={() => setMenu(false)} aria-label={t('Close menu')}>
             <Icon name="close" />
@@ -462,6 +463,9 @@ function Shell({ portal, view, onViewAs, onBack }: { portal: Portal; view: View;
           <button className="icon-btn menu-btn" onClick={() => setMenu(true)} aria-label={t('Open menu')} aria-expanded={menu}>
             <Icon name="menu" />
           </button>
+          <a href="#home" className="top-logo" aria-label={t('Home')}>
+            <Logo compact motion="idle" />
+          </a>
           <p className="top-title">
             <b>{item.label()}</b>
             <span className={`live ${portal.status === 'live' && !stale ? 'on' : 'off'}`} title={t('Sheets synced {ago}', { ago: ago(view.syncedAt, now) })}>
@@ -585,11 +589,11 @@ function Root() {
   useTheme()
   const { view, status } = portal
   const [intro, setIntro] = useState(true)
-  const logo = (view && 'brandLogo' in view ? view.brandLogo : null) ?? portal.config.brand.logo ?? null
   useEffect(() => {
-    const timer = setTimeout(() => setIntro(false), logo ? 1700 : 1300)
+    // Long enough for the marquee to switch on.
+    const timer = setTimeout(() => setIntro(false), 2100)
     return () => clearTimeout(timer)
-  }, [logo])
+  }, [])
   // A manager looking at a dealer's portal. It follows every live change, like the dealer's own page.
   const toast = useToast()
   const [as, setAs] = useState<string | null>(null)
@@ -617,11 +621,11 @@ function Root() {
   const locked = view && 'mustChange' in view && view.mustChange ? (view as LockedView) : null
   const ready = useMemo(() => (view && !locked ? (view as View) : null), [view, locked])
   useEffect(() => {
-    document.title = ready ? portal.config.brand.name : `${t('Sign in')}, ${portal.config.brand.name}`
+    document.title = ready ? `${portal.config.brand.name} | ${t('Dealer portal')}` : `${t('Sign in')} | ${portal.config.brand.name}`
   }, [ready, portal.config.brand.name, lang])
 
-  if (intro || status === 'loading') return <Loading name={portal.config.brand.name} logo={logo} />
-  if (!view) return status === 'reconnecting' ? <Loading name={portal.config.brand.name} logo={logo} note={t('Reconnecting…')} /> : <Login key={lang} portal={portal} />
+  if (intro || status === 'loading') return <Loading />
+  if (!view) return status === 'reconnecting' ? <Loading note={t('Reconnecting…')} /> : <Login key={lang} portal={portal} />
   if (locked) return <ChangePassword key={lang} portal={portal} name={locked.me.name} forced />
   if (as && asView && ready!.role !== 'dealer') {
     const lookOnly: Portal = { ...portal, act: async () => (toast({ title: t('You are only looking. Go back to make changes.'), tone: 'neutral' }), {}) }

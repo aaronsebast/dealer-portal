@@ -27,7 +27,7 @@ The whole portal works in **English, Latvian and Russian**. Anyone can switch la
 - Weekly and monthly reports for every dealer, by team, downloadable as CSV.
 - **Control panel on every dealer's profile**: see their portal exactly as they see it, edit stats, edit the evaluation (score, ticks, comment, which photos show, or hide it), add lucky points, send them a notice, read their sheet now, and change their account.
 - **What dealers can see**: switch the ranking, top 10 numbers, evaluations or lucky points off for everyone, or for one dealer. The server stops sending what is switched off.
-- Add, edit, turn off or delete people; teams; lucky points; targets; the company logo; Google Sheets; agents; and an activity log.
+- Add, edit, turn off or delete people; teams; lucky points; targets; Google Sheets; agents; and an activity log.
 
 The server builds each person's view and sends only that. A dealer's browser never receives another dealer's evaluations, comments, hours, lucky points, or who a notice was sent to.
 
@@ -41,7 +41,7 @@ The agents are rules written in code, not a chatbot, so the same sheet always gi
 
 ## Company logo
 
-Set `BRAND_LOGO` to the logo file on the server, or upload it once under **Rules**. Either way it is final: nobody can replace or remove it from inside the portal. A dark background around the logo is taken away, so it sits straight on the portal's own colours. In the in-browser demo it is added on the sign-in page and kept in that browser. Until then every device shows the portal's own mark, a D with a card cut out of it, also as the icon when someone adds the portal to their phone's home screen (`public/`). The repository and the public demo ship without any company logo; add it only on the company's own approved deployment.
+The Lucky Streak logo is built into the portal (`src/assets/`), with the company's permission. Every device shows it straight away, in the sidebar, on the sign-in and loading screens, on the phone's top bar and as the home-screen icon (`public/`). There is no upload and no setting for it: nobody can replace or remove it from inside the portal, and the server refuses any attempt. The colours of the whole portal come from the logo: charcoal, marquee gold, white and the teal of "Live to play live". The 56 bulbs in LUCKY light up in a sweep when a page opens and run now and then after that; people who ask their device for less motion get a still logo.
 
 ## Try the demo
 
@@ -113,7 +113,6 @@ On a company server, `docker compose up -d --build` runs it day and night: it st
 | `ADMIN_ID`, `ADMIN_NAME`, `ADMIN_PASSWORD` | The first operations manager. Used only on the very first start. They must choose a new password when they sign in. |
 | `TIME_ZONE` | `Europe/Riga` by default |
 | `BRAND_NAME`, `BRAND_TAGLINE` | Optional. The name shown in the portal. |
-| `BRAND_LOGO` | Optional. Path to the company's logo file (PNG or SVG). Final: it cannot be changed inside the portal. Use it only with the company's permission. |
 | `PORTAL_EDITING` | Empty: read only. `on`: managers can edit and add. |
 | `TRUST_PROXY` | How many proxies stand in front, `1` by default. Set `0` if there is none, or attackers can pretend to come from other addresses. |
 
@@ -129,11 +128,11 @@ On a company server, `docker compose up -d --build` runs it day and night: it st
 - Role checks happen on the server for every request and every live update. While the portal is read only, the server itself refuses every edit.
 - Requests from other websites, other content types and oversized requests are refused, and each address and person has a request limit.
 - A strict Content Security Policy: no scripts, styles, frames or connections from anywhere else. No inline scripts.
-- Photos and logos are checked by their content, not their name, and photos open only for their dealer and managers.
+- Photos are checked by their content, not their name, and photos open only for their dealer and managers.
 
 **Data**
 - The Google account has read-only permission, so not even a break-in could change a sheet through the portal.
-- Data, photos and the seven daily backups are readable only by the portal's own user. Keys, data and logos are kept out of Git.
+- Data, photos and the seven daily backups are readable only by the portal's own user. Keys and data are kept out of Git.
 - Every change is written to the activity log. CI checks dependencies for known holes, and build steps are pinned to exact versions.
 
 No system is safe against every attack. Before real data goes in, have the company's IT look at the server, the HTTPS setup and who holds the keys.

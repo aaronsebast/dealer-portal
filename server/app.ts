@@ -22,7 +22,7 @@ export interface Config {
   timeZone: string
   secureCookies: boolean
   trustProxy: number
-  brand: { name: string; tagline: string; logoFile?: string }
+  brand: { name: string; tagline: string }
   /** First operations manager, used only when there is no data yet. */
   admin?: { id: string; name: string; password: string }
   staticDir?: string
@@ -124,9 +124,8 @@ export async function createApp(config: Config) {
     store = { data, accounts: { [id.toUpperCase()]: { hash: await hashPassword(password), mustChange: true, version: 1, lastLogin: null } } }
   }
   store.data.readOnly = !config.editing
-  // A logo file named in the settings is the logo, and nobody can change it from inside the portal.
-  if (config.brand.logoFile) store.data.brand = { logo: '/brand-logo' }
-  else if (store.data.brand.logo === '/brand-logo') store.data.brand = { logo: null }
+  // The logo is built into the portal itself. Anything left from an older upload is dropped.
+  store.data.brand = { logo: null }
 
   // Saving: a short delay groups bursts of changes into one write. The file never half-writes.
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -326,20 +325,7 @@ export async function createApp(config: Config) {
     })
 
   app.get('/api/health', (_req, res) => void res.json({ ok: true }))
-  // The company logo: uploaded by an operations manager, or a file named by BRAND_LOGO.
-  const logoDir = dirname(config.dataFile)
-  const uploadedLogo = () => {
-    const m = /\?v=([a-f0-9]{8,64})$/.exec(store.data.brand?.logo ?? '')
-    const file = m && ['png', 'jpg', 'webp'].map((x) => join(logoDir, `brand-logo-${m[1]}.${x}`)).find((f) => existsSync(f))
-    return file || null
-  }
-  app.get('/brand-logo', (req, res) => {
-    const file = uploadedLogo() ?? config.brand.logoFile
-    if (!file) return void res.status(404).end()
-    res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=300').sendFile(file)
-  })
-  const logoUrl = () => store.data.brand?.logo ?? (config.brand.logoFile ? '/brand-logo' : null)
-  app.get('/api/config', (_req, res) => void res.json({ now: Date.now(), timeZone: config.timeZone, demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline, logo: logoUrl() }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
+  app.get('/api/config', (_req, res) => void res.json({ now: Date.now(), timeZone: config.timeZone, demo: config.demo, brand: { name: config.brand.name, tagline: config.brand.tagline }, logins: config.demo ? DEMO_LOGINS : [], demoPassword: config.demo ? DEMO_PASSWORD : null }))
 
   app.post('/api/login', express.json({ limit: '2kb' }), async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>
@@ -501,21 +487,8 @@ export async function createApp(config: Config) {
     if (changes.fail(me.id) > 90) return void res.status(429).json({ error: 'Too many requests. Wait a minute and try again.' })
     if (store.accounts[me.id]?.mustChange) return void res.status(403).json({ error: 'Choose a new password first.' })
     try {
-      let action = (req.body as { action?: Action } | undefined)?.action
+      const action = (req.body as { action?: Action } | undefined)?.action
       if (!action || typeof action !== 'object' || typeof action.type !== 'string') throw new ActionError('Nothing to do.')
-      if (action.type === 'brand.logo' && (store.data.brand.logo || config.brand.logoFile)) throw new ActionError('The company logo is set and locked.')
-      // A real deployment keeps the logo as a file, not inside the data.
-      if (action.type === 'brand.logo' && typeof action.logo === 'string' && action.logo.startsWith('data:') && !config.demo && me.role === 'om') {
-        const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(action.logo)
-        const bytes = m ? Buffer.from(m[2]!, 'base64') : null
-        const found = bytes && pictureKind(bytes)
-        const kind = found === 'gif' ? null : found
-        if (!bytes || !kind || bytes.length > 1_500_000) throw new ActionError('Use a PNG, JPG or WebP picture under 1.5 MB.')
-        const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 24)
-        mkdirSync(logoDir, { recursive: true })
-        writeFileSync(join(logoDir, `brand-logo-${hash}.${kind}`), bytes)
-        action = { type: 'brand.logo', logo: `/brand-logo?v=${hash}` }
-      }
       const outcome = applyAction(store.data, me, action, ctx())
       const c = ctx()
       store.data = outcome.audit

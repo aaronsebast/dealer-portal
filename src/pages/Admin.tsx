@@ -4,7 +4,6 @@ import { luckyFor, monthName } from '../../shared/metrics.ts'
 import type { Person, Role, Settings, StaffView, Team, View } from '../../shared/types.ts'
 import type { Portal } from '../portal.ts'
 import type { ThemePref } from '../theme.ts'
-import { BrandCard } from './Control.tsx'
 import { AccessCard } from './DealerControl.tsx'
 import { Locked } from '../ui/kit.tsx'
 import { getLang, LANGS, t, useLang } from '../i18n.ts'
@@ -687,7 +686,6 @@ export function Rules({ view, act }: { view: StaffView; act: Act }) {
       </Card>
       <div className="side stack-side">
       {view.access && <AccessCard access={view.access} act={act} />}
-      {!view.brandLogo && <BrandCard act={act} />}
       <Card title={t('Where numbers come from')}>
         <ul className="plain-list">
           <li>{t('The final score, PODs, wheel accuracy, hours and mistakes come from the Results tab of each dealer’s sheet.')}</li>

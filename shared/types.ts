@@ -282,7 +282,7 @@ export interface Data {
   agents: Record<AgentId, AgentStatus>
   alerts: Alert[]
   history: Record<string, DaySnapshot>
-  /** The company logo an admin uploaded: an address on the server, or a data URL in the demo. */
+  /** Kept for older data files. The logo itself is built into the portal and cannot be changed. */
   brand: { logo: string | null }
   sample: boolean
   /** Every number comes from the sheets and nobody can type one in. Editing stays built in for later. */

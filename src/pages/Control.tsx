@@ -5,7 +5,6 @@ import { AGENT_IDS, AGENT_INFO } from '../../shared/agents.ts'
 import { luckyFor, show } from '../../shared/metrics.ts'
 import type { AgentId, Alert, MonthKey, Profile, ResultKey, StaffView, View } from '../../shared/types.ts'
 import { ago, plural, dateText, month as monthText, STAT, STAT_SHORT, t, timeText } from '../i18n.ts'
-import { LogoButton } from '../ui/Brand.tsx'
 import { Notices } from '../ui/blocks.tsx'
 import { Icon, type IconName } from '../ui/icons.tsx'
 import { Button, Card, Empty, Field, Locked, Modal, Pill, Segmented, useToast } from '../ui/kit.tsx'
@@ -550,18 +549,3 @@ export function EditStatsModal({ view, profile, month, act, onClose }: { view: S
   )
 }
 
-/* ── Company logo ───────────────────────────────────────── */
-
-/** Shown only while there is no logo. The first one is kept for good. */
-export function BrandCard({ act }: { act: Act }) {
-  const { run, busy, error } = useRun(act)
-  return (
-    <Card title={t('Company logo')} className="brand-card">
-      <p className="muted small">{t('It shows in the sidebar, on the sign-in page and on the loading screen. Choose carefully: once added, it is locked and nobody can change it.')}</p>
-      <ErrorLine error={error} />
-      <div className="row-actions">
-        <LogoButton busy={busy} onPick={(logo) => void run({ type: 'brand.logo', logo }, t('Logo added and locked'))} />
-      </div>
-    </Card>
-  )
-}

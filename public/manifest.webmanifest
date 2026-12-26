@@ -1,13 +1,13 @@
 {
-  "name": "Dealer Portal",
-  "short_name": "Dealer Portal",
+  "name": "Lucky Streak Dealer Portal",
+  "short_name": "Lucky Streak",
   "description": "Final score, POD, evaluations and ranking, live from the studio sheets.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#25123f",
-  "theme_color": "#25123f",
+  "background_color": "#1a1a1a",
+  "theme_color": "#1a1a1a",
   "icons": [
     {
       "src": "icon-192.png",

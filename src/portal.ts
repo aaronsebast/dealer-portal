@@ -10,8 +10,7 @@ export type Status = 'loading' | 'signed-out' | 'live' | 'reconnecting'
 
 export interface PortalConfig {
   demo: boolean
-  /** logo is an address the company sets on its own deployment; empty means the portal's own icon. */
-  brand: { name: string; tagline: string; logo?: string | null }
+  brand: { name: string; tagline: string }
   logins: readonly { role: Role; id: string; label: string }[]
   demoPassword: string | null
 }
@@ -20,8 +19,6 @@ export interface Portal {
   status: Status
   view: View | LockedView | null
   config: PortalConfig
-  /** Demo page only: adds the company logo in this browser. It is locked afterwards. */
-  demoLogo?: (logo: string) => void
   signIn: (id: string, password: string) => Promise<string | null>
   signInDemo: (role: Role) => Promise<string | null>
   signOut: () => void
@@ -42,7 +39,7 @@ export interface Portal {
 }
 
 const OFFLINE = 'The portal could not be reached. Check your connection and try again.'
-const DEFAULT_CONFIG: PortalConfig = { demo: false, brand: { name: 'Dealer Portal', tagline: 'Studio performance' }, logins: [], demoPassword: null }
+const DEFAULT_CONFIG: PortalConfig = { demo: false, brand: { name: 'Lucky Streak', tagline: 'Dealer portal' }, logins: [], demoPassword: null }
 
 async function post<T>(path: string, body: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
   try {
@@ -195,26 +192,8 @@ const sampleSheets = (data: Data): FoundSheet[] =>
     }
   })
 
-const LOGO_KEY = 'portal-demo-logo'
-const savedLogo = () => {
-  try {
-    return localStorage.getItem(LOGO_KEY)
-  } catch {
-    return null
-  }
-}
-
 function usePreviewPortal(): Portal {
-  // A logo uploaded in the demo stays in this browser only.
-  const [data, setData] = useState(() => ({ ...demoData(Date.now()), brand: { logo: savedLogo() } }))
-  useEffect(() => {
-    try {
-      if (data.brand.logo) localStorage.setItem(LOGO_KEY, data.brand.logo)
-      else localStorage.removeItem(LOGO_KEY)
-    } catch {
-      // Storage full or blocked: the logo lasts until the page reloads.
-    }
-  }, [data.brand.logo])
+  const [data, setData] = useState(() => demoData(Date.now()))
   const [me, setMe] = useState<string | null>(null)
   const count = useRef(0)
   useEffect(() => {
@@ -239,8 +218,7 @@ function usePreviewPortal(): Portal {
   return {
     status: me ? 'live' : 'signed-out',
     view,
-    config: { demo: true, brand: { ...DEFAULT_CONFIG.brand, logo: data.brand.logo }, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
-    demoLogo: (logo) => setData((d) => (d.brand.logo ? d : { ...d, brand: { logo } })),
+    config: { demo: true, brand: DEFAULT_CONFIG.brand, logins: DEMO_LOGINS, demoPassword: DEMO_PASSWORD },
     async signIn(id, password) {
       const login = DEMO_LOGINS.find((l) => l.id === id.trim().toUpperCase())
       if (!login || password !== DEMO_PASSWORD) return 'That ID and password do not match.'

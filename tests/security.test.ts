@@ -72,11 +72,9 @@ test('read only: nobody can add or change a number, an evaluation, lucky points,
   assert.equal((await act({ type: 'settings.update', settings: { ...v.settings, mistakesColumn: 'totalMistakes' } })).status, 200)
 })
 
-test('the first logo is the final one', async () => {
-  assert.equal((await act({ type: 'brand.logo', logo: 'data:image/png;base64,aGVsbG8=' })).status, 400, 'text dressed up as a picture is refused')
-  assert.equal((await act({ type: 'brand.logo', logo: PNG })).status, 200)
-  assert.match((await act({ type: 'brand.logo', logo: PNG })).error!, /locked/)
-  assert.match((await act({ type: 'brand.logo', logo: null })).error!, /locked/)
+test('the logo is built in: nobody can add, replace or remove one', async () => {
+  for (const logo of [PNG, 'data:image/png;base64,aGVsbG8=', null]) assert.match((await act({ type: 'brand.logo', logo })).error!, /built in/)
+  assert.equal((await fetch(`${url}/brand-logo`)).status !== 200 || (await fetch(`${url}/brand-logo`)).headers.get('content-type')?.includes('html'), true)
 })
 
 test('signing out ends the session itself, not only the cookie', async () => {

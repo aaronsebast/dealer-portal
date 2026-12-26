@@ -38,7 +38,7 @@ try {
     timeZone: env.TIME_ZONE ?? 'Europe/Riga',
     secureCookies: production && env.INSECURE_COOKIES !== '1',
     trustProxy: Number(env.TRUST_PROXY ?? 1),
-    brand: { name: env.BRAND_NAME || 'Dealer Portal', tagline: env.BRAND_TAGLINE || 'Studio performance', logoFile: env.BRAND_LOGO && existsSync(env.BRAND_LOGO) ? resolve(env.BRAND_LOGO) : undefined },
+    brand: { name: env.BRAND_NAME || 'Lucky Streak', tagline: env.BRAND_TAGLINE || 'Dealer portal' },
     admin: env.ADMIN_ID && env.ADMIN_PASSWORD ? { id: env.ADMIN_ID, name: env.ADMIN_NAME || 'Operations manager', password: env.ADMIN_PASSWORD } : undefined,
     google,
     readEvery: Math.max(3, Number(env.READ_EVERY) || 5),
